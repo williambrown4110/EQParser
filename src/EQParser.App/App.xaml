@@ -1,0 +1,64 @@
+﻿<Application x:Class="EQParser.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ThemeMode="Dark"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <Style x:Key="Num" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Margin" Value="6,0" />
+        </Style>
+        <SolidColorBrush x:Key="GridBg" Color="#202124" />
+        <SolidColorBrush x:Key="GridAlt" Color="#26282C" />
+        <SolidColorBrush x:Key="GridLine" Color="#383B40" />
+        <SolidColorBrush x:Key="GridFg" Color="#E3E5E8" />
+        <SolidColorBrush x:Key="GridHeaderFg" Color="#9AA0A8" />
+        <SolidColorBrush x:Key="GridSelected" Color="#33476E" />
+
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#18191C" />
+            <Setter Property="Foreground" Value="{StaticResource GridHeaderFg}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="6,6" />
+            <Setter Property="BorderBrush" Value="{StaticResource GridLine}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style TargetType="DataGridRow">
+            <Setter Property="Foreground" Value="{StaticResource GridFg}" />
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource GridSelected}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="Foreground" Value="{StaticResource GridFg}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridCell">
+                        <Border Background="Transparent" BorderThickness="0" SnapsToDevicePixels="True">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="Background" Value="{StaticResource GridBg}" />
+            <Setter Property="RowBackground" Value="{StaticResource GridBg}" />
+            <Setter Property="AlternatingRowBackground" Value="{StaticResource GridAlt}" />
+            <Setter Property="Foreground" Value="{StaticResource GridFg}" />
+            <Setter Property="BorderBrush" Value="{StaticResource GridLine}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="RowHeaderWidth" Value="0" />
+            <Setter Property="AutoGenerateColumns" Value="False" />
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="CanUserAddRows" Value="False" />
+            <Setter Property="SelectionMode" Value="Single" />
+            <Setter Property="HeadersVisibility" Value="Column" />
+            <Setter Property="GridLinesVisibility" Value="None" />
+            <Setter Property="RowHeight" Value="26" />
+        </Style>
+    </Application.Resources>
+</Application>

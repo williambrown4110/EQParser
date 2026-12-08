@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EQParser.App/EQParser.App.csproj" />
+    <Project Path="src/EQParser.Cli/EQParser.Cli.csproj" />
+    <Project Path="src/EQParser.Core/EQParser.Core.csproj" />
+  </Folder>
+</Solution>
