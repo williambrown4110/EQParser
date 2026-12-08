@@ -98,6 +98,12 @@ public partial class MainWindow : Window
     bool _selectingProgrammatically;
     EncounterReport? _report;
     MeterWindow? _meter;
+    /// <summary>How many of the tracker's encounters have been looked at so far.</summary>
+    int _seen;
+    /// <summary>Encounters not listed yet because the group has done no damage in them.</summary>
+    readonly List<Encounter> _pending = new();
+    string _notice = "";
+    DateTime _noticeUntil;
 
     public MainWindow()
     {
@@ -161,6 +167,8 @@ public partial class MainWindow : Window
 
         _session?.Dispose();
         _encounters.Clear();
+        _pending.Clear();
+        _seen = 0;
         _report = null;
         ShowReport();
         _session = new LogSession(folder, SinceTime());
@@ -204,10 +212,11 @@ public partial class MainWindow : Window
         if (s == null) return;
         bool changed = _dirty;
         _dirty = false;
-        StatusText.Text = $"{s.Status}   ·   {s.Logs.Count} logs   ·   {s.LinesParsed:N0} lines read   ·   {s.Merger.Duplicates:N0} duplicate lines merged";
+        StatusText.Text = DateTime.Now < _noticeUntil ? _notice
+            : $"{s.Status}   ·   {s.LogCount} logs   ·   {s.LinesParsed:N0} lines read   ·   {s.Merger.Duplicates:N0} duplicate lines merged";
         if (!changed && !force) return;
 
-        Encounter? selected = (EncounterGrid.SelectedItem as EncounterRow)?.Encounter;
+        var selected = EncounterGrid.SelectedItems.Cast<EncounterRow>().Select(x => x.Encounter).OrderBy(x => x.Start).ToList();
         bool follow = FollowLive.IsChecked == true;
         EncounterReport? liveReport = null;
 
@@ -216,22 +225,36 @@ public partial class MainWindow : Window
             var list = s.Tracker.Encounters;
             // The newest few can still grow; older ones are final.
             for (int i = Math.Max(0, _encounters.Count - 3); i < _encounters.Count; i++) _encounters[i].Update();
-            for (int i = _encounters.Count; i < list.Count; i++)
+
+            // List a fight once the group has done damage in it. One that was passed by and is still
+            // empty (a stray hit from something nobody fought) is never listed.
+            for (; _seen < list.Count; _seen++) _pending.Add(list[_seen]);
+            var newest = list.Count > 0 ? list[^1] : null;
+            _pending.RemoveAll(enc =>
             {
-                var row = new EncounterRow { Encounter = list[i] };
+                if (enc.DamageDealt == 0) return enc != newest;
+                var row = new EncounterRow { Encounter = enc };
                 row.Update();
-                _encounters.Add(row);
+                int at = _encounters.Count;
+                while (at > 0 && _encounters[at - 1].Encounter.Id > enc.Id) at--;
+                _encounters.Insert(at, row);
+                return true;
+            });
+
+            if (follow && _encounters.Count > 0) selected = [_encounters[^1].Encounter];
+            if (selected.Count > 0)
+                _report = Stats.Build(selected, s.Tracker.Registry, CombinePets.IsChecked == true);
+            if (_meter != null && _encounters.Count > 0)
+            {
+                var last = _encounters[^1].Encounter;
+                liveReport = selected.Count == 1 && selected[0] == last ? _report : Stats.Build([last], s.Tracker.Registry, true);
             }
-            if (follow && list.Count > 0) selected = list[^1];
-            if (selected != null)
-                _report = Stats.Build(selected, selected.Events, s.Tracker.Registry, CombinePets.IsChecked == true);
-            if (_meter != null && list.Count > 0)
-                liveReport = list[^1] == selected ? _report : Stats.Build(list[^1], list[^1].Events, s.Tracker.Registry, true);
         }
 
-        if (follow && _encounters.Count > 0 && EncounterGrid.SelectedItem != _encounters[^1])
+        if (follow && _encounters.Count > 0 && !OnlyNewestSelected)
         {
             _selectingProgrammatically = true;
+            EncounterGrid.SelectedItems.Clear();
             EncounterGrid.SelectedItem = _encounters[^1];
             EncounterGrid.ScrollIntoView(_encounters[^1]);
             _selectingProgrammatically = false;
@@ -240,12 +263,43 @@ public partial class MainWindow : Window
         if (_meter != null && liveReport != null) _meter.Show(liveReport, ColorOf);
     }
 
+    bool OnlyNewestSelected => _encounters.Count > 0 && EncounterGrid.SelectedItems.Count == 1
+                               && EncounterGrid.SelectedItem == _encounters[^1];
+
     void Encounter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_selectingProgrammatically) return;
-        if (EncounterGrid.SelectedItem is EncounterRow row && _encounters.Count > 0 && row != _encounters[^1])
-            FollowLive.IsChecked = false;   // the user picked an old fight: stop jumping to the newest
+        if (_selectingProgrammatically || EncounterGrid.SelectedItems.Count == 0) return;
+        if (!OnlyNewestSelected) FollowLive.IsChecked = false;   // the user picked other fights: stop jumping to the newest
         Refresh(force: true);
+    }
+
+    void Copy_Click(object sender, RoutedEventArgs e)
+    {
+        var r = _report;
+        if (r == null) return;
+        var players = r.Damage.Take(8).Select((a, i) => $"{i + 1}. {a.Name} {a.Total:N0} @{a.PerSecond:N0} ({a.Pct:F0}%)");
+        string text = $"{r.Title} in {r.Seconds}s: {r.TotalDamage:N0} @{r.TotalDamage / (double)r.Seconds:N0} DPS | " + string.Join(" | ", players);
+        try
+        {
+            Clipboard.SetText(text);
+            _notice = "Copied: " + text;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            _notice = "Could not copy: the clipboard is in use by another program. Try again.";
+        }
+        _noticeUntil = DateTime.Now.AddSeconds(5);
+        StatusText.Text = _notice;
+    }
+
+    /// <summary>Replaces a grid's rows but keeps the column the user sorted by.</summary>
+    static void SetItems(DataGrid grid, System.Collections.IEnumerable? items)
+    {
+        var sorts = grid.Items.SortDescriptions.ToArray();
+        var directions = grid.Columns.Select(c => c.SortDirection).ToArray();
+        grid.ItemsSource = items;
+        foreach (var sd in sorts) grid.Items.SortDescriptions.Add(sd);
+        for (int i = 0; i < directions.Length; i++) grid.Columns[i].SortDirection = directions[i];
     }
 
     Color ColorOf(string name)
@@ -266,11 +320,11 @@ public partial class MainWindow : Window
             Chart.SetData([], 1, [], Smoothing);
             return;
         }
-        var enc = r.Encounter;
-        HeaderText.Text = enc.Title;
+        HeaderText.Text = r.Title;
         var kills = r.Deaths.Count(d => !d.Friendly);
         var died = r.Deaths.Where(d => d.Friendly).Select(d => d.Name).ToList();
-        SubHeaderText.Text = $"{enc.Start:ddd MMM d  HH:mm:ss}   ·   {r.Seconds}s   ·   {enc.Zone}   ·   "
+        string length = r.Seconds >= 120 ? $"{r.Seconds / 60}m {r.Seconds % 60}s of fighting" : $"{r.Seconds}s";
+        SubHeaderText.Text = $"{r.Start:ddd MMM d  HH:mm:ss}   ·   {length}   ·   {r.Zone}   ·   "
             + $"dealt {r.TotalDamage:N0} ({r.TotalDamage / (double)r.Seconds:N0} DPS)   ·   taken {r.TotalTaken:N0}   ·   healed {r.TotalHealing:N0}   ·   "
             + $"{kills} killed" + (died.Count > 0 ? "   ·   died: " + string.Join(", ", died) : "");
 
@@ -299,17 +353,17 @@ public partial class MainWindow : Window
         {
             Stat = a, Bar = new SolidColorBrush(ColorOf(a.Name)), BarWidth = 220.0 * a.Total / max,
         }).ToList();
-        grid.ItemsSource = rows;
+        SetItems(grid, rows);
         var sel = rows.FirstOrDefault(x => x.Name == keep) ?? rows.FirstOrDefault();
         grid.SelectedItem = sel;
-        detail.ItemsSource = sel?.Stat.Abilities;
+        SetItems(detail, sel?.Stat.Abilities);
     }
 
     void Actor_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var grid = (DataGrid)sender;
         var detail = grid == DamageGrid ? DamageAbilityGrid : grid == TakenGrid ? TakenAbilityGrid : HealAbilityGrid;
-        detail.ItemsSource = (grid.SelectedItem as ActorRow)?.Stat.Abilities;
+        SetItems(detail, (grid.SelectedItem as ActorRow)?.Stat.Abilities);
     }
 
     void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)

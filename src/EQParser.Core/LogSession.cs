@@ -124,7 +124,9 @@ public sealed class LogSession : IDisposable
     public DateTime? Since { get; }
     public FightTracker Tracker { get; } = new();
     public LogMerger Merger { get; } = new();
-    public IReadOnlyList<LogTailer> Logs => _tailers;
+    /// <summary>Number of logs being followed. Safe to read from any thread.</summary>
+    public int LogCount => Volatile.Read(ref _logCount);
+    int _logCount;
     public string Status { get; private set; } = "";
     public long LinesParsed => Interlocked.Read(ref _parsed);
     public bool Live { get; private set; }
@@ -149,7 +151,8 @@ public sealed class LogSession : IDisposable
             foreach (var path in Directory.EnumerateFiles(Folder, "eqlog_*.txt").Where(LogTailer.IsLogFile).Order())
                 if (DateTime.Now - File.GetLastWriteTime(path) <= MaxFileAge)
                     _tailers.Add(new LogTailer(path));
-            foreach (var t in _tailers) t.Players(Tracker);
+            lock (Tracker.SyncRoot) foreach (var t in _tailers) t.Players(Tracker);
+            Volatile.Write(ref _logCount, _tailers.Count);
 
             LoadHistory(ct);
             Live = true;
@@ -168,8 +171,9 @@ public sealed class LogSession : IDisposable
                 }
                 if (buffer.Count > 0)
                 {
-                    buffer.Sort((a, b) => a.Time.CompareTo(b.Time));
-                    lock (Tracker.SyncRoot) foreach (var p in buffer) Feed(p);
+                    // OrderBy is stable: each log's own line order inside a second is kept.
+                    var ordered = buffer.OrderBy(p => p.Time).ToList();
+                    lock (Tracker.SyncRoot) foreach (var p in ordered) Feed(p);
                     Changed?.Invoke();
                 }
                 if ((DateTime.Now - lastScan).TotalSeconds > 5) { lastScan = DateTime.Now; ScanForNewLogs(); }
@@ -212,6 +216,7 @@ public sealed class LogSession : IDisposable
             t.SeekToEnd();
             lock (Tracker.SyncRoot) t.Players(Tracker);
             _tailers.Add(t);
+            Volatile.Write(ref _logCount, _tailers.Count);
         }
     }
 

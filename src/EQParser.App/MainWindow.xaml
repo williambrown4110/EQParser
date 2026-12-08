@@ -17,6 +17,7 @@
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                 <CheckBox x:Name="CombinePets" Content="Pets with owners" IsChecked="True" Margin="10,0" Click="Option_Click" />
                 <CheckBox x:Name="FollowLive" Content="Follow live" IsChecked="True" Margin="10,0" Click="Option_Click" />
+                <Button Content="Copy parse" Click="Copy_Click" Margin="6,0,0,0" ToolTip="Copy a one-line summary of the selected fight, ready to paste into chat" />
                 <Button Content="Pop-out meter" Click="Meter_Click" Margin="6,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal">
@@ -46,7 +47,8 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <DataGrid x:Name="EncounterGrid" SelectionChanged="Encounter_SelectionChanged">
+            <DataGrid x:Name="EncounterGrid" SelectionMode="Extended" SelectionChanged="Encounter_SelectionChanged"
+                      ToolTip="Ctrl-click or Shift-click to combine several fights; Ctrl+A for the whole session">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Start" Binding="{Binding Start, StringFormat=ddd HH:mm:ss}" Width="105" />
                     <DataGridTextColumn Header="Fight" Binding="{Binding Title}" Width="*" />

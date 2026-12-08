@@ -10,10 +10,18 @@ character's spells.
 dotnet run --project src/EQParser.App -c Release
 ```
 
+Or build a single `dist\EQParser.exe` that runs on any 64-bit Windows PC with nothing else installed:
+
+```powershell
+.\publish.ps1
+```
+
 Turn logging on in game (`/log on` on each character). The app finds the default Daybreak `Logs` folder; use
 **Browse...** for another one. Pick how much history to load and press **Start**; it then follows the logs live.
 
 - **Fight list:** each encounter (a pull, adds included). **Follow live** keeps the newest one selected.
+  Ctrl-click or Shift-click several fights to combine them into one report; Ctrl+A gives the whole session.
+- **Copy parse:** puts a one-line summary of the selected fights on the clipboard, ready to paste into chat.
 - **Damage:** per player (pets folded into owners, or not), then per ability for the selected player: hits,
   misses, hit %, average, min, max and crit %.
 - **Timeline:** DPS over time per player, with smoothing; hover for exact values; dashed lines are kills,

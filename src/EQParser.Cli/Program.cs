@@ -102,7 +102,7 @@ static int Report(string dir, double hours)
     s.Changed += () => { if (s.Live) done.Set(); };
     s.Start();
     done.Wait();
-    Console.WriteLine($"{s.Logs.Count} logs, {s.LinesParsed:N0} lines, {s.Merger.Duplicates:N0} duplicates removed, {sw.Elapsed.TotalSeconds:F1}s");
+    Console.WriteLine($"{s.LogCount} logs, {s.LinesParsed:N0} lines, {s.Merger.Duplicates:N0} duplicates removed, {sw.Elapsed.TotalSeconds:F1}s");
     lock (s.Tracker.SyncRoot)
     {
         var reg = s.Tracker.Registry;
@@ -110,7 +110,7 @@ static int Report(string dir, double hours)
         Console.WriteLine($"{s.Tracker.Encounters.Count} encounters");
         foreach (var enc in s.Tracker.Encounters.TakeLast(5))
         {
-            var r = Stats.Build(enc, enc.Events, reg, combinePets: true);
+            var r = Stats.Build([enc], reg, combinePets: true);
             Console.WriteLine($"\n#{enc.Id} {enc.Start:ddd HH:mm:ss} {r.Seconds}s  {enc.Title}  [{enc.Zone}]");
             Console.WriteLine($"  dealt {r.TotalDamage:N0} ({r.TotalDamage / (double)r.Seconds:N0}/s)  taken {r.TotalTaken:N0}  healed {r.TotalHealing:N0}");
             foreach (var a in r.Damage)

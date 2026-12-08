@@ -29,7 +29,7 @@ public sealed class MeterWindow : Window
 
     public void Show(EncounterReport r, Func<string, Color> colorOf)
     {
-        _title.Text = r.Encounter.Title;
+        _title.Text = r.Title;
         _sub.Text = $"{r.Seconds}s   ·   {r.TotalDamage / (double)r.Seconds:N0} DPS   ·   {r.TotalDamage:N0}";
         _bars.Children.Clear();
         double max = r.Damage.Count == 0 ? 1 : Math.Max(1, r.Damage.Max(a => a.Total));

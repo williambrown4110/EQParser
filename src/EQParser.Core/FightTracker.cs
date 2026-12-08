@@ -94,6 +94,16 @@ public sealed class FightTracker
         if (npc == null) return;
 
         var fight = Active(npc, e.Time);
+        if (fight == null && _active.TryGetValue(npc, out var dead) && dead.Dead
+            && Math.Abs((e.Time - dead.End).TotalSeconds) <= 1)
+        {
+            // Another log's copy of the last hits can arrive just after the death line:
+            // it belongs to the fight that just ended, not to a new one.
+            var den = _encounterOf[dead];
+            den.Events.Add(e);
+            if (e.IsDamage && srcF) den.DamageDealt += e.Amount;
+            return;
+        }
         if (fight == null)
         {
             if (!mayStart) return;

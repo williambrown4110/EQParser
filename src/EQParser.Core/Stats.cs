@@ -60,7 +60,12 @@ public sealed class DeathMark
 
 public sealed class EncounterReport
 {
-    public required Encounter Encounter { get; init; }
+    /// <summary>The fights this report covers, oldest first. More than one = a combined report.</summary>
+    public required IReadOnlyList<Encounter> Encounters { get; init; }
+    public string Title => Encounters.Count == 1 ? Encounters[0].Title : $"{Encounters.Count} fights combined";
+    public DateTime Start => Encounters[0].Start;
+    public string Zone => string.Join(", ", Encounters.Select(e => e.Zone).Where(z => z.Length > 0).Distinct());
+    /// <summary>Fight time only: gaps between combined fights are not counted.</summary>
     public int Seconds { get; init; }
     public long TotalDamage { get; set; }
     public long TotalTaken { get; set; }
@@ -83,11 +88,15 @@ public static class Stats
         _ => e.Ability,
     };
 
-    /// <summary>Builds all the numbers for one encounter. Call with the tracker locked, or on a copy.</summary>
-    public static EncounterReport Build(Encounter enc, IReadOnlyList<CombatEvent> events, EntityRegistry reg, bool combinePets)
+    /// <summary>
+    /// Builds all the numbers for one encounter, or several combined (their fight times are laid end to end).
+    /// Call with the tracker locked.
+    /// </summary>
+    public static EncounterReport Build(IReadOnlyList<Encounter> encounters, EntityRegistry reg, bool combinePets)
     {
-        int secs = Math.Max(1, (int)enc.Duration.TotalSeconds);
-        var r = new EncounterReport { Encounter = enc, Seconds = secs };
+        var lengths = encounters.Select(e => Math.Max(1, (int)e.Duration.TotalSeconds)).ToArray();
+        int secs = Math.Max(1, lengths.Sum());
+        var r = new EncounterReport { Encounters = encounters, Seconds = secs };
         var dealt = new Dictionary<string, ActorStat>(StringComparer.Ordinal);
         var taken = new Dictionary<string, ActorStat>(StringComparer.Ordinal);
         var healed = new Dictionary<string, ActorStat>(StringComparer.Ordinal);
@@ -98,9 +107,11 @@ public static class Stats
             return a;
         }
 
-        foreach (var e in events)
+        int offset = 0;
+        for (int n = 0; n < encounters.Count; offset += lengths[n], n++)
+        foreach (var e in encounters[n].Events)
         {
-            int sec = Math.Clamp((int)(e.Time - enc.Start).TotalSeconds, 0, secs - 1);
+            int sec = offset + Math.Clamp((int)(e.Time - encounters[n].Start).TotalSeconds, 0, lengths[n] - 1);
             switch (e.Kind)
             {
                 case EventKind.Heal:
