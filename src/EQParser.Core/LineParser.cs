@@ -48,6 +48,21 @@ public static class LineParser
     static readonly Regex PetTold = new(@"^(?<pet>[A-Z][a-z]+) told you, '.*Master\.?'$", Opt);
     static readonly Regex PetLeader = new(@"^(?<pet>[A-Z][a-z]+) says,? '?My leader is (?<owner>[A-Z][a-z]+)\.'?$", Opt);
     static readonly Regex Zone = new(@"^You have entered (?<zone>.+?)\.$", Opt);
+    static readonly Regex Cast = new(@"^(?<src>.+?) begins? (?<how>casting|singing|to cast|to sing) (?<spell>.+?)\.$", Opt);
+    static readonly Regex Activate = new(@"^(?<src>.+?) activates? (?<spell>.+?)\.$", Opt);
+    static readonly Regex Stopped = new(@"^(?:Your|(?<src>.+?)['`]s) (?<spell>.+?) spell (?<what>is interrupted\.|fizzles!)$", Opt);
+    static readonly Regex Resisted = new(@"^(?<tgt>.+?) resisted your (?<spell>.+?)!$", Opt);
+    static readonly Regex Awakened = new(@"^(?<tgt>.+?) has been awakened by (?<src>.+?)\.$", Opt);
+    static readonly Regex Xp = new(@"^You gain(?:ed)? (?:party |raid )?experience[^(]*\((?<pct>\d+(?:\.\d+)?)%\)$", Opt);
+    static readonly Regex Level = new(@"^You have gained a level! Welcome to level (?<lvl>\d+)!$", Opt);
+    static readonly Regex AaPoint = new(@"^You have gained (?:an|(?<n>\d+)) ability points?!", Opt);
+    static readonly Regex Loot = new(
+        @"^--(?<who>You|[A-Z][a-z]+) (?:have|has) looted (?<item>.+?) from (?<corpse>.+?)['`]s corpse\.--$", Opt);
+    static readonly Regex Coin = new(
+        @"^You receive (?<coin>\d+ [a-z]+(?:,? (?:and )?\d+ [a-z]+)*) (?:as your split|from the corpse|from (?<npc>.+?) for the (?<item>.+?)\(s\))\.$", Opt);
+    static readonly Regex CoinPart = new(@"(?<n>\d+) (?<unit>platinum|gold|silver|copper)", Opt);
+    static readonly Regex Who = new(
+        @"^(?: ?AFK +)?\[(?<lvl>\d+) (?<title>[^\]()]+?)(?: \((?<class>[^)]+)\))?\] (?<name>[A-Z][a-z]+)\b", Opt);
 
     static readonly Dictionary<string, string> VerbBase = BuildVerbBase();
 
@@ -95,7 +110,18 @@ public static class LineParser
         msg.Contains(" damage", StringComparison.Ordinal) || msg.Contains(", but ", StringComparison.Ordinal)
         || msg.Contains(" healed ", StringComparison.Ordinal) || msg.Contains(" slain", StringComparison.Ordinal)
         || msg.EndsWith(" died.", StringComparison.Ordinal) || msg.Contains(" told you, ", StringComparison.Ordinal)
-        || msg.Contains("My leader is", StringComparison.Ordinal) || msg.StartsWith("You have entered ", StringComparison.Ordinal);
+        || msg.Contains("My leader is", StringComparison.Ordinal) || msg.StartsWith("You have entered ", StringComparison.Ordinal)
+        || MightBeInfo(msg);
+
+    /// <summary>Casts, experience, loot, coin and /who lines. Chat (which has , ') is never one of these.</summary>
+    static bool MightBeInfo(string msg) =>
+        (msg.Contains(" begin", StringComparison.Ordinal) || msg.Contains(" activate", StringComparison.Ordinal)
+         || msg.Contains(" spell ", StringComparison.Ordinal) || msg.Contains(" resisted your ", StringComparison.Ordinal)
+         || msg.Contains(" awakened by ", StringComparison.Ordinal) || msg.Contains(" experience", StringComparison.Ordinal)
+         || msg.Contains(" looted ", StringComparison.Ordinal) || msg.StartsWith("You receive ", StringComparison.Ordinal)
+         || msg.StartsWith("You have gained ", StringComparison.Ordinal) || msg.StartsWith('[') || msg.StartsWith(" AFK", StringComparison.Ordinal)
+         || msg.StartsWith("AFK", StringComparison.Ordinal))
+        && !msg.Contains(", '", StringComparison.Ordinal);
 
     public static ParsedLine? Parse(string owner, string line)
     {
@@ -193,6 +219,76 @@ public static class LineParser
             return new ParsedLine { Kind = InfoKind.PetOwner, Name = m.Groups["pet"].Value, Owner = m.Groups["owner"].Value };
         if ((m = Zone.Match(msg)).Success && !m.Groups["zone"].Value.StartsWith("an area", StringComparison.Ordinal))
             return new ParsedLine { Kind = InfoKind.Zone, Name = m.Groups["zone"].Value };
+        return MightBeInfo(msg) ? ParseInfo(owner, msg) : null;
+    }
+
+    static ParsedLine? ParseInfo(string owner, string msg)
+    {
+        Match m;
+        if ((m = Cast.Match(msg)).Success)
+            return Combat(new CombatEvent
+            {
+                Kind = EventKind.Cast, Source = Name(m.Groups["src"].Value, owner), Ability = m.Groups["spell"].Value,
+                Mods = m.Groups["how"].Value.Contains("sing", StringComparison.Ordinal) ? "song" : "",
+            });
+        if ((m = Stopped.Match(msg)).Success)
+            return Combat(new CombatEvent
+            {
+                Kind = m.Groups["what"].Value[0] == 'f' ? EventKind.Fizzle : EventKind.Interrupt,
+                Source = m.Groups["src"].Success ? Name(m.Groups["src"].Value, owner) : owner, Ability = m.Groups["spell"].Value,
+            });
+        if ((m = Resisted.Match(msg)).Success)
+            return Combat(new CombatEvent
+            {
+                Kind = EventKind.Resist, Source = owner, Target = Name(m.Groups["tgt"].Value, owner), Ability = m.Groups["spell"].Value,
+            });
+        if ((m = Awakened.Match(msg)).Success)
+            return Combat(new CombatEvent
+            {
+                Kind = EventKind.Awaken, Source = Name(m.Groups["src"].Value, owner), Target = Name(m.Groups["tgt"].Value, owner),
+            });
+        if ((m = Activate.Match(msg)).Success)
+            return Combat(new CombatEvent
+            {
+                Kind = EventKind.Cast, Source = Name(m.Groups["src"].Value, owner), Ability = m.Groups["spell"].Value, Mods = "disc",
+            });
+        if ((m = Xp.Match(msg)).Success)
+            return new ParsedLine { Kind = InfoKind.Xp, Value = double.Parse(m.Groups["pct"].Value, System.Globalization.CultureInfo.InvariantCulture) };
+        if ((m = Level.Match(msg)).Success)
+            return new ParsedLine { Kind = InfoKind.Level, Value = int.Parse(m.Groups["lvl"].Value) };
+        if ((m = AaPoint.Match(msg)).Success)
+            return new ParsedLine { Kind = InfoKind.AaPoint, Value = m.Groups["n"].Success ? int.Parse(m.Groups["n"].Value) : 1 };
+        if ((m = Loot.Match(msg)).Success)
+        {
+            var item = m.Groups["item"].Value;
+            long qty = 1;
+            int sp = item.IndexOf(' ');
+            if (sp > 0 && long.TryParse(item.AsSpan(0, sp), out long n)) { qty = n; item = item[(sp + 1)..]; }
+            else if (item.StartsWith("a ", StringComparison.Ordinal)) item = item[2..];
+            else if (item.StartsWith("an ", StringComparison.Ordinal)) item = item[3..];
+            return Combat(new CombatEvent
+            {
+                Kind = EventKind.Loot, Source = Name(m.Groups["who"].Value, owner), Target = Name(m.Groups["corpse"].Value, owner),
+                Ability = item, Amount = qty,
+            });
+        }
+        if ((m = Coin.Match(msg)).Success)
+        {
+            long copper = 0;
+            foreach (Match c in CoinPart.Matches(m.Groups["coin"].Value))
+                copper += long.Parse(c.Groups["n"].Value) * (c.Groups["unit"].Value[0] switch { 'p' => 1000, 'g' => 100, 's' => 10, _ => 1 });
+            return new ParsedLine
+            {
+                Kind = InfoKind.Coin, Value = copper,
+                Text = m.Groups["item"].Success ? m.Groups["item"].Value : msg.EndsWith("corpse.", StringComparison.Ordinal) ? "corpse" : "split",
+            };
+        }
+        if ((m = Who.Match(msg)).Success)
+            return new ParsedLine
+            {
+                Kind = InfoKind.Who, Name = m.Groups["name"].Value, Value = int.Parse(m.Groups["lvl"].Value),
+                Text = m.Groups["class"].Success ? m.Groups["class"].Value : m.Groups["title"].Value,
+            };
         return null;
     }
 

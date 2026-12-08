@@ -22,9 +22,9 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="Log folder" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox x:Name="FolderBox" Width="460" VerticalContentAlignment="Center" />
+                <TextBox x:Name="FolderBox" Width="300" VerticalContentAlignment="Center" />
                 <Button Content="Browse..." Click="Browse_Click" Margin="6,0" />
-                <ComboBox x:Name="SinceBox" Width="150" Margin="6,0" SelectedIndex="1">
+                <ComboBox x:Name="SinceBox" Width="140" Margin="6,0" SelectedIndex="1">
                     <ComboBoxItem Content="Last hour" />
                     <ComboBoxItem Content="Last 6 hours" />
                     <ComboBoxItem Content="Last 24 hours" />
@@ -33,6 +33,7 @@
                     <ComboBoxItem Content="Only new fights" />
                 </ComboBox>
                 <Button x:Name="StartButton" Content="Start" Click="Start_Click" Margin="6,0" MinWidth="80" />
+                <Button Content="Re-read logs" Click="Reread_Click" ToolTip="Forget the saved fights and read the logs again from the chosen time" />
             </StackPanel>
         </DockPanel>
 
@@ -75,6 +76,7 @@
                             <DataGrid x:Name="DamageGrid" SelectionChanged="Actor_SelectionChanged">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="170" />
+                                    <DataGridTextColumn Header="Class" Binding="{Binding Class}" Width="110" />
                                     <DataGridTemplateColumn Header="Damage" CellTemplate="{StaticResource BarCell}" Width="230" SortMemberPath="Total" />
                                     <DataGridTextColumn Header="DPS" Binding="{Binding PerSecond, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
                                     <DataGridTextColumn Header="%" Binding="{Binding Pct, StringFormat=F1}" ElementStyle="{StaticResource Num}" Width="60" />
@@ -98,7 +100,9 @@
                                     <ComboBoxItem Content="5 seconds" Tag="5" />
                                     <ComboBoxItem Content="10 seconds" Tag="10" />
                                 </ComboBox>
-                                <TextBlock Text="DPS over time; hover for values. Dashed lines are deaths." VerticalAlignment="Center" Margin="14,0" Opacity="0.7" />
+                                <CheckBox x:Name="ShowTaken" Content="Damage taken" IsChecked="True" Margin="16,0,0,0" Click="ChartOption_Click" />
+                                <CheckBox x:Name="ShowCasts" Content="Casts" IsChecked="True" Margin="10,0,0,0" Click="ChartOption_Click" />
+                                <TextBlock Text="Hover for values. Dashed lines are deaths; the marks along the bottom are casts." VerticalAlignment="Center" Margin="14,0" Opacity="0.7" />
                             </StackPanel>
                             <local:TimelineChart x:Name="Chart" Margin="0,4,0,0" />
                         </DockPanel>
@@ -144,6 +148,142 @@
                             </DataGrid>
                             <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
                             <DataGrid x:Name="HealAbilityGrid" Grid.Row="2" />
+                        </Grid>
+                    </TabItem>
+                    <TabItem Header="Casts">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="6" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DataGrid x:Name="CasterGrid" SelectionChanged="Detail_SelectionChanged">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="220" />
+                                    <DataGridTextColumn Header="Class" Binding="{Binding Class}" Width="110" />
+                                    <DataGridTextColumn Header="Casts" Binding="{Binding Casts, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Interrupted" Binding="{Binding Interrupted, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="100" />
+                                    <DataGridTextColumn Header="Fizzled" Binding="{Binding Fizzled, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Resisted" Binding="{Binding Resisted, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Mez broken" Binding="{Binding MezBroken, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="105" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
+                            <DataGrid x:Name="SpellGrid" Grid.Row="2">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Spell, song or discipline" Binding="{Binding Name}" Width="320" />
+                                    <DataGridTextColumn Header="Casts" Binding="{Binding Casts, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Finished" Binding="{Binding Finished, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Interrupted" Binding="{Binding Interrupted, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="100" />
+                                    <DataGridTextColumn Header="Fizzled" Binding="{Binding Fizzled, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Resisted" Binding="{Binding Resisted, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="85" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </TabItem>
+                    <TabItem Header="Deaths">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="6" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DataGrid x:Name="DeathGrid" SelectionChanged="Detail_SelectionChanged">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Time" Binding="{Binding Time, StringFormat=ddd HH:mm:ss}" Width="105" />
+                                    <DataGridTextColumn Header="Who died" Binding="{Binding Name}" Width="160" />
+                                    <DataGridTextColumn Header="Class" Binding="{Binding Class}" Width="140" />
+                                    <DataGridTextColumn Header="Killed by" Binding="{Binding KilledBy}" Width="200" />
+                                    <DataGridTextColumn Header="Taken (12s)" Binding="{Binding Taken, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="100" />
+                                    <DataGridTextColumn Header="Healed (12s)" Binding="{Binding Healed, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="105" />
+                                    <DataGridTextColumn Header="Biggest hit" Binding="{Binding BiggestHit, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="95" />
+                                    <DataGridTextColumn Header="Fight" Binding="{Binding Fight}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
+                            <DataGrid x:Name="DeathLineGrid" Grid.Row="2">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Before death" Binding="{Binding When}" ElementStyle="{StaticResource Num}" Width="110" />
+                                    <DataGridTextColumn Header="Who" Binding="{Binding Who}" Width="240" />
+                                    <DataGridTextColumn Header="What" Binding="{Binding What}" Width="320" />
+                                    <DataGridTextColumn Header="Amount" Binding="{Binding Amount, StringFormat=+#\,0;-#\,0;0}" ElementStyle="{StaticResource Num}" Width="100" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </TabItem>
+                    <TabItem Header="Mob history">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Margin="4,6" Opacity="0.7"
+                                       Text="Every mob fought in the loaded time, not only the selected fights. Avg damage is close to its hit points; XP is percent of a level per character." />
+                            <DataGrid x:Name="MobGrid">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Mob" Binding="{Binding Name}" Width="200" />
+                                    <DataGridTextColumn Header="Zone" Binding="{Binding Zone}" Width="150" />
+                                    <DataGridTextColumn Header="Kills" Binding="{Binding Kills, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
+                                    <DataGridTextColumn Header="Fights" Binding="{Binding Fights, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="70" />
+                                    <DataGridTextColumn Header="Avg kill" Binding="{Binding AvgSeconds, StringFormat={}{0:F1}s}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Fastest" Binding="{Binding Fastest, StringFormat={}{0}s}" ElementStyle="{StaticResource Num}" Width="75" />
+                                    <DataGridTextColumn Header="Slowest" Binding="{Binding Slowest, StringFormat={}{0}s}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Avg damage" Binding="{Binding AvgDamage, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="100" />
+                                    <DataGridTextColumn Header="Group DPS" Binding="{Binding AvgDps, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="95" />
+                                    <DataGridTextColumn Header="XP / kill" Binding="{Binding AvgXp, StringFormat={}{0:F2}%}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="XP / min" Binding="{Binding XpPerMinute, StringFormat={}{0:F2}%}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Last seen" Binding="{Binding LastSeen, StringFormat=ddd HH:mm}" Width="95" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="XP and loot">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="6" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.ColumnSpan="3" Margin="4,6" Opacity="0.7"
+                                       Text="Per zone, for the loaded time. XP is percent of a level; hunting time leaves out breaks longer than 10 minutes. Plat is corpse coin and group splits." />
+                            <DataGrid x:Name="ZoneGrid" Grid.Row="1" Grid.ColumnSpan="3" SelectionChanged="Detail_SelectionChanged">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Zone" Binding="{Binding Zone}" Width="180" />
+                                    <DataGridTextColumn Header="Last there" Binding="{Binding Last, StringFormat=ddd HH:mm}" Width="95" />
+                                    <DataGridTextColumn Header="Hunting" Binding="{Binding ActiveText}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Kills" Binding="{Binding Kills, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
+                                    <DataGridTextColumn Header="Kills / hr" Binding="{Binding KillsPerHour, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="XP / hr" Binding="{Binding XpPerHour, StringFormat={}{0:F1}%}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Levels" Binding="{Binding Levels}" ElementStyle="{StaticResource Num}" Width="70" />
+                                    <DataGridTextColumn Header="AA" Binding="{Binding Aa}" ElementStyle="{StaticResource Num}" Width="55" />
+                                    <DataGridTextColumn Header="Plat" Binding="{Binding Plat, StringFormat=N1}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Plat / hr" Binding="{Binding PlatPerHour, StringFormat=N1}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Sold for" Binding="{Binding Sold, StringFormat=N1}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Items" Binding="{Binding Items, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <GridSplitter Grid.Row="2" Grid.ColumnSpan="3" Height="6" HorizontalAlignment="Stretch" Background="Transparent" />
+                            <DataGrid x:Name="ZoneCharGrid" Grid.Row="3">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Character" Binding="{Binding Name}" Width="140" />
+                                    <DataGridTextColumn Header="Kills" Binding="{Binding Kills, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
+                                    <DataGridTextColumn Header="XP gained" Binding="{Binding Xp, StringFormat={}{0:F1}%}" ElementStyle="{StaticResource Num}" Width="95" />
+                                    <DataGridTextColumn Header="XP / hr" Binding="{Binding XpPerHour, StringFormat={}{0:F1}%}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Levels" Binding="{Binding Levels}" ElementStyle="{StaticResource Num}" Width="70" />
+                                    <DataGridTextColumn Header="AA" Binding="{Binding Aa}" ElementStyle="{StaticResource Num}" Width="55" />
+                                    <DataGridTextColumn Header="Plat" Binding="{Binding Plat, StringFormat=N1}" ElementStyle="{StaticResource Num}" Width="85" />
+                                    <DataGridTextColumn Header="Items" Binding="{Binding Items, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <GridSplitter Grid.Row="3" Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent" />
+                            <DataGrid x:Name="LootGrid" Grid.Row="3" Grid.Column="2">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Looted" Binding="{Binding Item}" Width="*" />
+                                    <DataGridTextColumn Header="Count" Binding="{Binding Count, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="70" />
+                                </DataGrid.Columns>
+                            </DataGrid>
                         </Grid>
                     </TabItem>
                 </TabControl>

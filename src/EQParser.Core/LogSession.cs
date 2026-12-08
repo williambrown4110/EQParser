@@ -55,6 +55,62 @@ public sealed class LogTailer
         }
     }
 
+    /// <summary>Where the next unread whole line starts.</summary>
+    public long Offset => _offset - _partial.Length;
+
+    /// <summary>The bytes just before the read position, to recognise the file again later.</summary>
+    public byte[] TailBytes()
+    {
+        using var fs = Open(Path);
+        long at = Math.Min(Offset, fs.Length);
+        var buf = new byte[(int)Math.Min(48, at)];
+        fs.Position = at - buf.Length;
+        fs.ReadExactly(buf);
+        return buf;
+    }
+
+    /// <summary>Continues from a saved position, if the file still has the same bytes before it.</summary>
+    public bool TryResume(long offset, byte[] tail)
+    {
+        using var fs = Open(Path);
+        if (offset > fs.Length || offset < tail.Length) return false;
+        var buf = new byte[tail.Length];
+        fs.Position = offset - buf.Length;
+        fs.ReadExactly(buf);
+        if (!buf.AsSpan().SequenceEqual(tail)) return false;
+        _offset = offset; _partial = "";
+        return true;
+    }
+
+    /// <summary>The zone the character was in at the read position: the last "You have entered" before it.</summary>
+    public string? ZoneBefore()
+    {
+        const string marker = "] You have entered ";
+        using var fs = Open(Path);
+        long end = Math.Min(_offset, fs.Length);
+        var buf = new byte[1 << 22];
+        for (int tries = 0; end > 0 && tries < 32; tries++)
+        {
+            long start = Math.Max(0, end - buf.Length);
+            fs.Position = start;
+            int n = (int)(end - start);
+            fs.ReadExactly(buf, 0, n);
+            var text = Encoding.Latin1.GetString(buf, 0, n);
+            for (int at = text.LastIndexOf(marker, StringComparison.Ordinal); at >= 0;
+                 at = at == 0 ? -1 : text.LastIndexOf(marker, at - 1, StringComparison.Ordinal))
+            {
+                int from = at + marker.Length, nl = text.IndexOf('\n', from);
+                if (nl < 0) continue;
+                var zone = text[from..nl].TrimEnd('\r', ' ', '.');
+                if (!zone.StartsWith("an area", StringComparison.Ordinal) && at == 25) return zone;
+                if (!zone.StartsWith("an area", StringComparison.Ordinal) && at > 25 && text[at - 26] == '\n') return zone;
+            }
+            end = start == 0 ? 0 : start + 200;   // overlap, so a line cut by the block edge is still found
+            if (start == 0) break;
+        }
+        return null;
+    }
+
     /// <summary>Jumps to the end of the file: only lines written from now on will be read.</summary>
     public void SeekToEnd() { using var fs = Open(Path); _offset = fs.Length; _partial = ""; }
 
@@ -133,6 +189,15 @@ public sealed class LogSession : IDisposable
     /// <summary>Ignore log files not written to within this time.</summary>
     public TimeSpan MaxFileAge { get; init; } = TimeSpan.FromDays(7);
 
+    /// <summary>Where fights are kept between runs; null = read the logs from <see cref="Since"/> every time.</summary>
+    public string? StorePath { get; init; }
+    /// <summary>True when this start continued from stored fights.</summary>
+    public bool Resumed { get; private set; }
+    /// <summary>How far back the fights in <see cref="Tracker"/> go.</summary>
+    public DateTime CoveredFrom => _store.CoveredFrom;
+    FightStore _store = new();
+    readonly object _saveLock = new();
+
     readonly List<LogTailer> _tailers = new();
     readonly CancellationTokenSource _cts = new();
     long _parsed;
@@ -159,7 +224,9 @@ public sealed class LogSession : IDisposable
             Status = $"Live: following {_tailers.Count} logs";
             Changed?.Invoke();
 
+            SaveStore();
             var lastScan = DateTime.Now;
+            var lastSave = DateTime.Now;
             var buffer = new List<ParsedLine>();
             while (!ct.IsCancellationRequested)
             {
@@ -177,6 +244,7 @@ public sealed class LogSession : IDisposable
                     Changed?.Invoke();
                 }
                 if ((DateTime.Now - lastScan).TotalSeconds > 5) { lastScan = DateTime.Now; ScanForNewLogs(); }
+                if ((DateTime.Now - lastSave).TotalMinutes > 10) { lastSave = DateTime.Now; SaveStore(); }
                 ct.WaitHandle.WaitOne(250);
             }
         }
@@ -187,8 +255,51 @@ public sealed class LogSession : IDisposable
         }
     }
 
+    /// <summary>Loads the stored fights if they reach back far enough and every log is still the file that was read.</summary>
+    HashSet<LogTailer> Restore()
+    {
+        var resumed = new HashSet<LogTailer>();
+        if (StorePath == null) return resumed;
+        Status = "Loading saved fights...";
+        Changed?.Invoke();
+        FightStore? store;
+        var scratch = new FightTracker();
+        store = FightStore.Load(StorePath, scratch);
+        if (store == null || store.CoveredFrom > (Since ?? DateTime.MinValue)) return resumed;
+        var marks = store.Logs.ToDictionary(l => l.Path, StringComparer.OrdinalIgnoreCase);
+        foreach (var t in _tailers)
+            if (marks.TryGetValue(t.Path, out var m))
+            {
+                if (!t.TryResume(m.Offset, m.Tail)) { resumed.Clear(); return resumed; }   // a log was replaced: read again
+                resumed.Add(t);
+            }
+        lock (Tracker.SyncRoot) Tracker.TakeFrom(scratch);
+        _store = store;
+        Resumed = true;
+        return resumed;
+    }
+
+    /// <summary>Writes the fights and log positions to <see cref="StorePath"/>.</summary>
+    public void SaveStore()
+    {
+        if (StorePath == null || !Live) return;
+        lock (_saveLock)
+        {
+            try
+            {
+                _store.Logs.Clear();
+                foreach (var t in _tailers.ToArray())
+                    _store.Logs.Add(new FightStore.LogMark { Path = t.Path, Offset = t.Offset, Tail = t.TailBytes() });
+                lock (Tracker.SyncRoot) _store.Save(StorePath, Tracker);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* try again at the next save */ }
+        }
+    }
+
     void LoadHistory(CancellationToken ct)
     {
+        var resumed = Restore();
+        if (!Resumed) _store.CoveredFrom = Since ?? DateTime.MinValue;
         var all = new List<ParsedLine>();
         int i = 0;
         foreach (var t in _tailers)
@@ -196,7 +307,14 @@ public sealed class LogSession : IDisposable
             ct.ThrowIfCancellationRequested();
             Status = $"Loading {t.Owner} ({++i}/{_tailers.Count})...";
             Changed?.Invoke();
-            t.SeekTo(Since);
+            if (!resumed.Contains(t))
+            {
+                // A log the store has not seen: only what came after the store was saved, so time order holds.
+                var from = Resumed ? _store.SavedAt : Since;
+                t.SeekTo(from);
+                if (from != null && t.ZoneBefore() is { } zone)
+                    all.Add(new ParsedLine { Kind = InfoKind.Zone, Name = zone, Time = from.Value, LogOwner = t.Owner });
+            }
             t.ReadNew(line => Collect(t.Owner, line, all));
         }
         Status = $"Merging {all.Count:N0} events...";
@@ -241,6 +359,7 @@ public sealed class LogSession : IDisposable
     {
         _cts.Cancel();
         try { _task?.Wait(2000); } catch (AggregateException) { }
+        if (_task is { IsCompleted: true }) SaveStore();
         _cts.Dispose();
     }
 }

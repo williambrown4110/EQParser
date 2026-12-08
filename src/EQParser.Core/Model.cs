@@ -1,6 +1,18 @@
 namespace EQParser.Core;
 
-public enum EventKind { Melee, Spell, Dot, DamageShield, Miss, Heal, Death }
+public enum EventKind
+{
+    Melee, Spell, Dot, DamageShield, Miss, Heal, Death,
+    /// <summary>Source started casting, singing or activating Ability. Mods is "song" or "disc" for those.</summary>
+    Cast,
+    Interrupt, Fizzle,
+    /// <summary>Target resisted Source's Ability.</summary>
+    Resist,
+    /// <summary>Source woke Target (broke a mez).</summary>
+    Awaken,
+    /// <summary>Source looted Amount of Ability from Target's corpse.</summary>
+    Loot,
+}
 
 /// <summary>Why an attack did no damage.</summary>
 public enum MissKind { None, Miss, Dodge, Parry, Riposte, Block, Invulnerable, Rune, Other }
@@ -39,7 +51,7 @@ public sealed class CombatEvent
         + (Miss != MissKind.None ? $" {Miss}" : "") + (Mods.Length > 0 ? $" ({Mods})" : "");
 }
 
-public enum InfoKind { Combat, PetOwner, Zone }
+public enum InfoKind { Combat, PetOwner, Zone, Xp, Level, AaPoint, Coin, Who }
 
 /// <summary>What one log line turned out to be.</summary>
 public sealed class ParsedLine
@@ -52,4 +64,8 @@ public sealed class ParsedLine
     public string Name = "";
     /// <summary>PetOwner: the owner's name.</summary>
     public string Owner = "";
+    /// <summary>Coin: "split", "corpse" or the item sold. Who: the class.</summary>
+    public string Text = "";
+    /// <summary>Xp: percent of a level. Level and Who: the level. AaPoint: points. Coin: copper.</summary>
+    public double Value;
 }

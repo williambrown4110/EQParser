@@ -8,6 +8,9 @@ namespace EQParser.App;
 
 public sealed record ChartSeries(string Name, long[] PerSecond, Color Color);
 
+/// <summary>A cast at one second, drawn as a small mark under the lines.</summary>
+public sealed record ChartMark(int Second, string Label, Color Color);
+
 /// <summary>DPS-over-time line chart, drawn directly so the app needs no chart package.</summary>
 public sealed class TimelineChart : FrameworkElement
 {
@@ -16,6 +19,10 @@ public sealed class TimelineChart : FrameworkElement
     IReadOnlyList<ChartSeries> _series = [];
     IReadOnlyList<DeathMark> _deaths = [];
     double[][] _smoothed = [];
+    double[]? _taken;
+    long _takenTotal;
+    IReadOnlyList<ChartMark> _marks = [];
+    ILookup<int, ChartMark> _marksAt = Array.Empty<ChartMark>().ToLookup(m => m.Second);
     int _seconds = 1;
     double? _hoverX;
 
@@ -29,6 +36,9 @@ public sealed class TimelineChart : FrameworkElement
     static readonly Pen HoverPen = new(Axis, 1);
     static readonly Pen KillPen = new(new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)), 1) { DashStyle = DashStyles.Dash };
     static readonly Pen DeathPen = new(new SolidColorBrush(Color.FromRgb(0xE1, 0x57, 0x59)), 1.5) { DashStyle = DashStyles.Dash };
+    static readonly Color TakenColor = Color.FromRgb(0xE1, 0x57, 0x59);
+    static readonly Brush TakenFill = new SolidColorBrush(Color.FromArgb(0x38, 0xE1, 0x57, 0x59));
+    static readonly Pen TakenPen = new(new SolidColorBrush(Color.FromArgb(0xA0, 0xE1, 0x57, 0x59)), 1);
     static readonly Typeface Face = new("Segoe UI");
 
     public TimelineChart()
@@ -38,8 +48,14 @@ public sealed class TimelineChart : FrameworkElement
         MouseLeave += (_, _) => { _hoverX = null; InvalidateVisual(); };
     }
 
-    public void SetData(IReadOnlyList<ChartSeries> series, int seconds, IReadOnlyList<DeathMark> deaths, int smoothing)
+    /// <param name="taken">Damage the group took per second, or null to leave it out.</param>
+    public void SetData(IReadOnlyList<ChartSeries> series, int seconds, IReadOnlyList<DeathMark> deaths, int smoothing,
+        long[]? taken, IReadOnlyList<ChartMark> marks)
     {
+        _taken = taken == null || taken.Length == 0 ? null : Smooth(taken, Math.Max(1, smoothing));
+        _takenTotal = taken?.Sum() ?? 0;
+        _marks = marks;
+        _marksAt = marks.ToLookup(m => m.Second);
         _series = series;
         _seconds = Math.Max(1, seconds);
         _deaths = deaths;
@@ -85,7 +101,9 @@ public sealed class TimelineChart : FrameworkElement
             return;
         }
 
-        double maxY = Math.Max(1, _smoothed.Max(s => s.Length == 0 ? 0 : s.Max())) * 1.1;
+        double maxY = Math.Max(1, _smoothed.Max(s => s.Length == 0 ? 0 : s.Max()));
+        if (_taken != null) maxY = Math.Max(maxY, _taken.Max());
+        maxY *= 1.1;
         double X(double sec) => plot.Left + plot.Width * (_seconds <= 1 ? 0.5 : sec / (_seconds - 1));
         double Y(double v) => plot.Bottom - plot.Height * v / maxY;
 
@@ -112,6 +130,34 @@ public sealed class TimelineChart : FrameworkElement
             dc.DrawLine(d.Friendly ? DeathPen : KillPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
         }
 
+        // Damage taken: a filled area behind the lines.
+        if (_taken != null && _takenTotal > 0)
+        {
+            var area = new StreamGeometry();
+            using (var g = area.Open())
+            {
+                g.BeginFigure(new Point(X(0), plot.Bottom), true, true);
+                for (int s = 0; s < _taken.Length; s++) g.LineTo(new Point(X(s), Y(_taken[s])), true, true);
+                g.LineTo(new Point(X(_taken.Length - 1), plot.Bottom), false, false);
+            }
+            area.Freeze();
+            dc.DrawGeometry(TakenFill, TakenPen, area);
+        }
+
+        // Casts: one small mark per cast along the bottom, stacked when several land in the same pixel column.
+        if (_marks.Count > 0)
+        {
+            var used = new Dictionary<int, int>();
+            foreach (var m in _marks)
+            {
+                int px = (int)X(m.Second);
+                int level = used.GetValueOrDefault(px);
+                if (level >= 6) continue;
+                used[px] = level + 1;
+                dc.DrawRectangle(new SolidColorBrush(m.Color), null, new Rect(px - 1.5, plot.Bottom - 5 - level * 5, 3, 4));
+            }
+        }
+
         // Lines.
         for (int i = 0; i < _series.Count; i++)
         {
@@ -136,6 +182,11 @@ public sealed class TimelineChart : FrameworkElement
             dc.DrawText(Label($"{s.Name}  {s.PerSecond.Sum() / (double)_seconds:N0}"), new Point(plot.Right + 30, ly));
             ly += 18;
         }
+        if (_taken != null && _takenTotal > 0)
+        {
+            dc.DrawRectangle(TakenFill, TakenPen, new Rect(plot.Right + 14, ly + 4, 10, 10));
+            dc.DrawText(Label($"Damage taken  {_takenTotal / (double)_seconds:N0}"), new Point(plot.Right + 30, ly));
+        }
 
         // Hover: values at that second, highest first.
         if (_hoverX is double hx && hx >= plot.Left && hx <= plot.Right)
@@ -148,6 +199,11 @@ public sealed class TimelineChart : FrameworkElement
             lines.AddRange(_series.Select((s, i) => (s, v: _smoothed[i].Length > sec ? _smoothed[i][sec] : 0))
                 .Where(p => p.v > 0).OrderByDescending(p => p.v)
                 .Select(p => ($"{p.s.Name}: {p.v:N0}", (Brush)new SolidColorBrush(p.s.Color))));
+            if (_taken != null && _taken.Length > sec && _taken[sec] > 0)
+                lines.Add(($"Damage taken: {_taken[sec]:N0}", new SolidColorBrush(TakenColor)));
+            var casts = _marksAt[sec].ToList();
+            lines.AddRange(casts.Take(8).Select(m => ("▪ " + m.Label, (Brush)new SolidColorBrush(m.Color))));
+            if (casts.Count > 8) lines.Add(($"  and {casts.Count - 8} more casts", Text));
             lines.AddRange(_deaths.Where(d => Math.Abs(d.Second - sec) <= 1)
                 .Select(d => ($"✕ {d.Name}" + (d.KilledBy.Length > 0 ? $" ({d.KilledBy})" : ""), Text)));
             var texts = lines.Select(l => Label(l.Item1, 12, l.Item2)).ToList();

@@ -5,12 +5,16 @@ using EQParser.Core;
 // eqparse selftest
 // eqparse report   <logdir> [hours]   - encounters and top damage for the last N hours (default 2)
 // eqparse coverage <logdir> [hours]   - combat-looking lines the parser does not understand
+// eqparse session  <logdir> [hours]   - experience per zone, mob history, casts and deaths
+// eqparse storetest <logdir> [hours]  - saves the fights, loads them again and compares
 
 return args.FirstOrDefault() switch
 {
     "selftest" => SelfTest(),
     "report" when args.Length >= 2 => Report(args[1], Hours(args)),
     "coverage" when args.Length >= 2 => Coverage(args[1], Hours(args)),
+    "session" when args.Length >= 2 => Session(args[1], Hours(args)),
+    "storetest" when args.Length >= 2 => StoreTest(args[1], Hours(args)),
     _ => Usage(),
 };
 
@@ -18,7 +22,7 @@ static double Hours(string[] a) => a.Length >= 3 ? double.Parse(a[2], System.Glo
 
 static int Usage()
 {
-    Console.WriteLine("eqparse selftest | report <logdir> [hours] | coverage <logdir> [hours]");
+    Console.WriteLine("eqparse selftest | report|coverage|session|storetest <logdir> [hours]");
     return 2;
 }
 
@@ -28,7 +32,7 @@ static int SelfTest()
     void Check(string owner, string msg, string expect)
     {
         var p = LineParser.ParseMessage(owner, msg);
-        string got = p == null ? "null" : p.Kind == InfoKind.Combat ? p.Event!.ToString()[9..] : $"{p.Kind} {p.Name} {p.Owner}".Trim();
+        string got = p == null ? "null" : p.Kind == InfoKind.Combat ? p.Event!.ToString()[9..] : string.Join(" ", new[] { p.Kind.ToString(), p.Name, p.Owner, p.Text }.Where(x => x.Length > 0)) + (p.Value != 0 ? $" {p.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "");
         if (got != expect) { fails++; Console.WriteLine($"FAIL: {msg}\n  want: {expect}\n  got:  {got}"); }
     }
     const string O = "Edgeknight";
@@ -78,7 +82,27 @@ static int SelfTest()
     Check(O, "A murkglider deathglider was slain by Roguefoot!", "Death Roguefoot -> A murkglider deathglider 0 []");
     Check(O, "Gekab told you, 'Attacking a murkglider deathglider Master.'", "PetOwner Gekab Edgeknight");
     Check(O, "You have entered Karnor's Castle.", "Zone Karnor's Castle");
-    Check(O, "You begin casting Touch of Innoruuk.", "null");
+    Check(O, "You begin casting Touch of Innoruuk.", "Cast Edgeknight ->  0 [Touch of Innoruuk]");
+    Check(O, "Balladeer begins singing Lullaby of Morell.", "Cast Balladeer ->  0 [Lullaby of Morell] (song)");
+    Check(O, "Roguefoot activates Duelist Discipline.", "Cast Roguefoot ->  0 [Duelist Discipline] (disc)");
+    Check(O, "Your Drain Soul spell is interrupted.", "Interrupt Edgeknight ->  0 [Drain Soul]");
+    Check(O, "Shamanka's Spirit of the Leopard spell is interrupted.", "Interrupt Shamanka ->  0 [Spirit of the Leopard]");
+    Check(O, "Rangewalker's Swarm of Pain spell fizzles!", "Fizzle Rangewalker ->  0 [Swarm of Pain]");
+    Check(O, "A brann militis resisted your Flame of the Efreeti!", "Resist Edgeknight -> A brann militis 0 [Flame of the Efreeti]");
+    Check(O, "A grimling bloodguard has been awakened by Edgeknight.", "Awaken Edgeknight -> A grimling bloodguard 0 []");
+    Check(O, "You gain party experience! (1.185%)", "Xp 1.185");
+    Check(O, "You gain experience! (0.5%)", "Xp 0.5");
+    Check(O, "You have gained a level! Welcome to level 47!", "Level 47");
+    Check(O, "--You have looted a Blue Diamond from a murkglider preystalker's corpse.--",
+        "Loot Edgeknight -> A murkglider preystalker 1 [Blue Diamond]");
+    Check(O, "--Roguefoot has looted 3 Bone Chips from a decayed soldier's corpse.--",
+        "Loot Roguefoot -> A decayed soldier 3 [Bone Chips]");
+    Check(O, "You receive 3 platinum, 2 gold, 5 silver and 1 copper as your split.", "Coin split 3251");
+    Check(O, "You receive 7 gold as your split.", "Coin split 700");
+    Check(O, "You receive 12 platinum 4 gold 1 silver from Yenny Werlikanin for the Blue Diamond(s).", "Coin Blue Diamond 12410");
+    Check(O, "[46 Shadow Knight] Edgeknight (Dark Elf) <Guild> ZONE: karnor", "Who Edgeknight Shadow Knight 46");
+    Check(O, " AFK [65 Grave Lord (Shadow Knight)] Edgeknight (Dark Elf)", "Who Edgeknight Shadow Knight 65");
+    Check(O, "Balladeer tells the group, 'he begins casting Gate.'", "null");
 
     if (!LineParser.TryParseTimestamp("[Mon Dec 07 21:10:28 2026] x", out var ts) || ts != new DateTime(2026, 12, 7, 21, 10, 28))
     { fails++; Console.WriteLine($"FAIL: timestamp parsed as {ts}"); }
@@ -89,6 +113,39 @@ static int SelfTest()
     CombatEvent Hit(string log, int s) => new() { Kind = EventKind.Melee, Source = "A", Target = "B", Amount = 5, Ability = "hit", Time = t0.AddSeconds(s), LogOwner = log };
     int kept = new[] { Hit("x", 0), Hit("y", 1), Hit("x", 0), Hit("y", 0), Hit("z", 4) }.Count(e => m.Add(e) != null);
     if (kept != 3) { fails++; Console.WriteLine($"FAIL: merger kept {kept}, want 3"); }
+
+    // Store: what is saved comes back the same.
+    var tr = new FightTracker();
+    tr.Registry.AddPlayer("Edgeknight");
+    void Feed(int sec, string msg)
+    {
+        var p = LineParser.ParseMessage(O, msg)!;
+        p.Time = t0.AddSeconds(sec); p.LogOwner = O;
+        if (p.Event != null) { p.Event.Time = p.Time; p.Event.LogOwner = O; }
+        tr.Add(p);
+    }
+    Feed(0, "You have entered Karnor's Castle.");
+    Feed(8, "You begin casting Touch of Innoruuk.");
+    Feed(10, "You hit a drolvarg guardian for 1500 points of magic damage by Touch of Innoruuk. (Critical)");
+    Feed(12, "A drolvarg guardian bites YOU for 120 points of damage.");
+    Feed(14, "You have slain a drolvarg guardian!");
+    Feed(14, "You gain party experience! (1.25%)");
+    Feed(15, "--You have looted a Ruby from a drolvarg guardian's corpse.--");
+    var file = Path.Combine(Path.GetTempPath(), $"eqparser-selftest-{Environment.ProcessId}.bin");
+    new FightStore { CoveredFrom = t0 }.Save(file, tr);
+    var back = new FightTracker();
+    var store = FightStore.Load(file, back);
+    File.Delete(file);
+    string Dump(FightTracker x) => string.Join("|", x.Encounters.SelectMany(e => e.Events.Select(v => v.ToString()).Append($"{e.Zone} {e.Fights[0].Damage} {e.Fights[0].XpSum} {e.Fights[0].Dead}")))
+        + "|" + string.Join("|", x.Gains.Select(g => $"{g.Kind} {g.Owner} {g.Zone} {g.Value} {g.Text}"));
+    if (store == null || store.CoveredFrom != t0 || Dump(back) != Dump(tr) || tr.Encounters.Count != 1 || tr.Encounters[0].Events.Count != 4)
+    { fails++; Console.WriteLine($"FAIL: store round trip\n  saved:  {Dump(tr)}\n  loaded: {Dump(back)}"); }
+    var mobs = MobHistory.Build(tr.Encounters, DateTime.MinValue);
+    if (mobs.Count != 1 || mobs[0].Kills != 1 || mobs[0].AvgXp != 1.25 || mobs[0].AvgDamage != 1500)
+    { fails++; Console.WriteLine("FAIL: mob history"); }
+    var zones = Progress.Build(tr.Gains, DateTime.MinValue);
+    if (zones.Count != 1 || zones[0].Zone != "Karnor's Castle" || zones[0].Kills != 1 || zones[0].Items != 1)
+    { fails++; Console.WriteLine("FAIL: progress"); }
 
     Console.WriteLine(fails == 0 ? "selftest: all passed" : $"selftest: {fails} failed");
     return fails == 0 ? 0 : 1;
@@ -148,4 +205,82 @@ static int Coverage(string dir, double hours)
     foreach (var (shape, n) in unknown.OrderByDescending(kv => kv.Value).Take(40))
         Console.WriteLine($"{n,7}  {shape}");
     return 0;
+}
+
+static LogSession Load(string dir, double hours, string? store = null)
+{
+    var s = new LogSession(dir, DateTime.Now.AddHours(-hours)) { StorePath = store };
+    var done = new ManualResetEventSlim();
+    s.Changed += () => { if (s.Live || s.Status.StartsWith("Error")) done.Set(); };
+    s.Start();
+    done.Wait();
+    return s;
+}
+
+static int Session(string dir, double hours)
+{
+    using var s = Load(dir, hours);
+    var since = DateTime.Now.AddHours(-hours);
+    lock (s.Tracker.SyncRoot)
+    {
+        var reg = s.Tracker.Registry;
+        Console.WriteLine("Classes: " + string.Join(", ", reg.Classes.Select(kv => $"{kv.Key}={reg.ClassOf(kv.Key)}")));
+        Console.WriteLine("\nZones:");
+        foreach (var z in Progress.Build(s.Tracker.Gains, since))
+        {
+            Console.WriteLine($"  {z.Zone,-28} {z.ActiveText}  kills {z.Kills,4} ({z.KillsPerHour:F0}/h)  xp {z.XpPerHour:F1}%/h  levels {z.Levels}  aa {z.Aa}  plat {z.Plat:F1} ({z.PlatPerHour:F1}/h)  sold {z.Sold:F1}  items {z.Items}");
+            foreach (var c in z.Characters)
+                Console.WriteLine($"      {c.Name,-18} xp {c.Xp,7:F1}%  {c.XpPerHour,5:F1}%/h  kills {c.Kills,4}  plat {c.Plat:F1}  items {c.Items}");
+            Console.WriteLine("      loot: " + string.Join(", ", z.Loot.Take(6).Select(l => $"{l.Item} x{l.Count}")));
+        }
+        Console.WriteLine("\nMobs:");
+        foreach (var m in MobHistory.Build(s.Tracker.Encounters, since).Take(12))
+            Console.WriteLine($"  {m.Name,-30} {m.Zone,-18} kills {m.Kills,4}/{m.Fights,-4} avg {m.AvgSeconds,5:F1}s ({m.Fastest}-{m.Slowest})  hp~{m.AvgDamage,7:N0}  dps {m.AvgDps,5:N0}  xp {m.AvgXp:F2}%  {m.XpPerMinute:F2}%/min");
+        var all = Stats.Build(s.Tracker.Encounters.Where(e => e.DamageDealt > 0).ToList(), reg, true);
+        Console.WriteLine("\nCasts:");
+        foreach (var c in all.Casters.Take(10))
+            Console.WriteLine($"  {c.Name,-26} casts {c.Casts,5}  int {c.Interrupted,4}  fizz {c.Fizzled,3}  resist {c.Resisted,3}  mez broken {c.MezBroken,3}  top: {string.Join(", ", c.Spells.Take(4).Select(x => $"{x.Name} {x.Casts}"))}");
+        Console.WriteLine($"\nDeaths: {all.DeathInfos.Count}");
+        foreach (var d in all.DeathInfos.TakeLast(3))
+        {
+            Console.WriteLine($"  {d.Time:ddd HH:mm:ss} {d.Name} ({d.Class}) by {d.KilledBy} in {d.Fight}: took {d.Taken:N0}, healed {d.Healed:N0}, biggest {d.BiggestHit:N0}");
+            foreach (var l in d.Lines.Take(5)) Console.WriteLine($"      {l.When,5} {l.Who}: {l.What} {l.Amount:N0}");
+        }
+        Console.WriteLine($"\nTaken timeline peak: {(all.TakenTimeline.Length > 0 ? all.TakenTimeline.Max() : 0):N0}/s, cast marks: {all.CastMarks.Count:N0}");
+    }
+    return 0;
+}
+
+static int StoreTest(string dir, double hours)
+{
+    var file = Path.Combine(Path.GetTempPath(), $"eqparser-storetest-{Environment.ProcessId}.bin");
+    try
+    {
+        var sw = Stopwatch.StartNew();
+        int encs, events, gains;
+        long dmg;
+        using (var a = Load(dir, hours, file))
+        {
+            lock (a.Tracker.SyncRoot)
+            {
+                encs = a.Tracker.Encounters.Count; events = a.Tracker.Encounters.Sum(e => e.Events.Count);
+                gains = a.Tracker.Gains.Count; dmg = a.Tracker.Encounters.Sum(e => e.DamageDealt);
+            }
+            Console.WriteLine($"first read:  {sw.Elapsed.TotalSeconds:F1}s  {a.LinesParsed:N0} lines  resumed={a.Resumed}  {encs} encounters, {events:N0} events, {gains:N0} gains, {dmg:N0} damage");
+        }
+        Console.WriteLine($"store file:  {new FileInfo(file).Length / 1048576.0:F1} MB");
+        sw.Restart();
+        using var b = Load(dir, hours, file);
+        lock (b.Tracker.SyncRoot)
+        {
+            int encs2 = b.Tracker.Encounters.Count, events2 = b.Tracker.Encounters.Sum(e => e.Events.Count);
+            long dmg2 = b.Tracker.Encounters.Sum(e => e.DamageDealt);
+            Console.WriteLine($"second read: {sw.Elapsed.TotalSeconds:F1}s  {b.LinesParsed:N0} lines  resumed={b.Resumed}  {encs2} encounters, {events2:N0} events, {b.Tracker.Gains.Count:N0} gains, {dmg2:N0} damage");
+            // The game may have written more between the two reads, so the second can only be equal or larger.
+            bool ok = b.Resumed && encs2 >= encs && events2 >= events && dmg2 >= dmg;
+            Console.WriteLine(ok ? "storetest: passed" : "storetest: FAILED");
+            return ok ? 0 : 1;
+        }
+    }
+    finally { File.Delete(file); }
 }

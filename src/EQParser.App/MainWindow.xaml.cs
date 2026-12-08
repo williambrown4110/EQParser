@@ -34,6 +34,7 @@ public sealed class ActorRow
 {
     public required ActorStat Stat { get; init; }
     public string Name => Stat.Name;
+    public string Class => Stat.Class;
     public long Total => Stat.Total;
     public double PerSecond => Stat.PerSecond;
     public double Pct => Stat.Pct;
@@ -102,6 +103,10 @@ public partial class MainWindow : Window
     int _seen;
     /// <summary>Encounters not listed yet because the group has done no damage in them.</summary>
     readonly List<Encounter> _pending = new();
+    /// <summary>Fights that ended before this are not listed.</summary>
+    DateTime _since;
+    List<MobStat>? _mobs;
+    List<ZoneProgress>? _zones;
     string _notice = "";
     DateTime _noticeUntil;
 
@@ -118,6 +123,39 @@ public partial class MainWindow : Window
         _timer.Start();
         Closed += (_, _) => { _session?.Dispose(); _meter?.Close(); };
         if (Directory.Exists(FolderBox.Text)) Loaded += (_, _) => StartSession();
+        var args = Environment.GetCommandLineArgs();
+        int snap = Array.IndexOf(args, "--snapshot");
+        if (snap > 0 && snap + 1 < args.Length) Loaded += async (_, _) => await Snapshot(args[snap + 1]);
+    }
+
+    /// <summary>
+    /// "EQParser.exe --snapshot folder": waits for the logs to load, saves a picture of every tab into the folder
+    /// and closes. For checking the screens without anyone clicking through them.
+    /// </summary>
+    async Task Snapshot(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        for (int i = 0; i < 600 && _session is not { Live: true }; i++) await Task.Delay(100);
+        for (int tab = 0; tab < Tabs.Items.Count; tab++)
+        {
+            Tabs.SelectedIndex = tab;
+            Refresh(force: true);
+            await Task.Delay(400);
+            var root = (FrameworkElement)Content;
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x20, 0x21, 0x24)), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+                dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            }
+            bmp.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var fs = File.Create(Path.Combine(folder, $"tab{tab}.png"));
+            enc.Save(fs);
+        }
+        Close();
     }
 
     static void AbilityColumns(DataGrid g)
@@ -156,7 +194,9 @@ public partial class MainWindow : Window
         _ => DateTime.Now,
     };
 
-    void StartSession()
+    static string AppFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EQParser");
+
+    void StartSession(bool reread = false)
     {
         var folder = FolderBox.Text.Trim();
         if (!Directory.Exists(folder)) { StatusText.Text = "Log folder not found."; return; }
@@ -170,14 +210,26 @@ public partial class MainWindow : Window
         _pending.Clear();
         _seen = 0;
         _report = null;
+        _mobs = null;
+        _zones = null;
         ShowReport();
-        _session = new LogSession(folder, SinceTime());
+        var since = SinceTime();
+        _since = since ?? DateTime.MinValue;
+        var store = FightStore.PathFor(AppFolder, folder);
+        if (reread)
+        {
+            try { File.Delete(store); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        _session = new LogSession(folder, since) { StorePath = store };
         _session.Changed += () => _dirty = true;
         _session.Start();
         StartButton.Content = "Restart";
     }
 
     void Start_Click(object sender, RoutedEventArgs e) => StartSession();
+
+    void Reread_Click(object sender, RoutedEventArgs e) => StartSession(reread: true);
 
     void Browse_Click(object sender, RoutedEventArgs e)
     {
@@ -213,7 +265,8 @@ public partial class MainWindow : Window
         bool changed = _dirty;
         _dirty = false;
         StatusText.Text = DateTime.Now < _noticeUntil ? _notice
-            : $"{s.Status}   ·   {s.LogCount} logs   ·   {s.LinesParsed:N0} lines read   ·   {s.Merger.Duplicates:N0} duplicate lines merged";
+            : $"{s.Status}   ·   {s.LogCount} logs   ·   {s.LinesParsed:N0} lines read   ·   {s.Merger.Duplicates:N0} duplicate lines merged"
+              + (s.Resumed ? "   ·   earlier fights loaded from the saved copy" : "");
         if (!changed && !force) return;
 
         var selected = EncounterGrid.SelectedItems.Cast<EncounterRow>().Select(x => x.Encounter).OrderBy(x => x.Start).ToList();
@@ -232,6 +285,7 @@ public partial class MainWindow : Window
             var newest = list.Count > 0 ? list[^1] : null;
             _pending.RemoveAll(enc =>
             {
+                if (enc.End < _since && enc != newest) return true;   // saved from an earlier run, before the chosen time
                 if (enc.DamageDealt == 0) return enc != newest;
                 var row = new EncounterRow { Encounter = enc };
                 row.Update();
@@ -244,6 +298,8 @@ public partial class MainWindow : Window
             if (follow && _encounters.Count > 0) selected = [_encounters[^1].Encounter];
             if (selected.Count > 0)
                 _report = Stats.Build(selected, s.Tracker.Registry, CombinePets.IsChecked == true);
+            if (Tabs.SelectedIndex == MobTab) _mobs = MobHistory.Build(list, _since);
+            if (Tabs.SelectedIndex == ZoneTab) _zones = Progress.Build(s.Tracker.Gains, _since);
             if (_meter != null && _encounters.Count > 0)
             {
                 var last = _encounters[^1].Encounter;
@@ -260,6 +316,7 @@ public partial class MainWindow : Window
             _selectingProgrammatically = false;
         }
         ShowReport();
+        ShowSession();
         if (_meter != null && liveReport != null) _meter.Show(liveReport, ColorOf);
     }
 
@@ -317,7 +374,8 @@ public partial class MainWindow : Window
             SubHeaderText.Text = "";
             DamageGrid.ItemsSource = TakenGrid.ItemsSource = HealGrid.ItemsSource = null;
             DamageAbilityGrid.ItemsSource = TakenAbilityGrid.ItemsSource = HealAbilityGrid.ItemsSource = null;
-            Chart.SetData([], 1, [], Smoothing);
+            CasterGrid.ItemsSource = SpellGrid.ItemsSource = DeathGrid.ItemsSource = DeathLineGrid.ItemsSource = null;
+            Chart.SetData([], 1, [], Smoothing, null, []);
             return;
         }
         HeaderText.Text = r.Title;
@@ -331,8 +389,50 @@ public partial class MainWindow : Window
         Fill(DamageGrid, DamageAbilityGrid, r.Damage);
         Fill(TakenGrid, TakenAbilityGrid, r.Taken);
         Fill(HealGrid, HealAbilityGrid, r.Healing);
+        FillKeyed(CasterGrid, r.Casters, c => c.Name);
+        FillKeyed(DeathGrid, r.DeathInfos, d => $"{d.Name} {d.Time.Ticks}");
         if (Tabs.SelectedIndex == 1) UpdateChart();
     }
+
+    const int MobTab = 6, ZoneTab = 7;
+
+    /// <summary>The two tabs that cover the whole loaded time instead of the selected fights.</summary>
+    void ShowSession()
+    {
+        if (Tabs.SelectedIndex == MobTab && _mobs != null)
+        {
+            string? keep = MobGrid.SelectedItem is MobStat m ? m.Name + m.Zone : null;
+            SetItems(MobGrid, _mobs);
+            MobGrid.SelectedItem = _mobs.FirstOrDefault(x => x.Name + x.Zone == keep);
+        }
+        if (Tabs.SelectedIndex == ZoneTab && _zones != null) FillKeyed(ZoneGrid, _zones, z => z.Zone);
+    }
+
+    /// <summary>Fills a grid and keeps the same row selected (the first one if it is gone), which fills its detail grid.</summary>
+    void FillKeyed<T>(DataGrid grid, List<T> rows, Func<T, string> key) where T : class
+    {
+        string? keep = grid.SelectedItem is T old ? key(old) : null;
+        SetItems(grid, rows);
+        grid.SelectedItem = rows.FirstOrDefault(x => key(x) == keep) ?? rows.FirstOrDefault();
+        ShowDetail(grid);
+    }
+
+    void ShowDetail(DataGrid grid)
+    {
+        switch (grid.SelectedItem)
+        {
+            case CasterStat c: SetItems(SpellGrid, c.Spells); break;
+            case DeathInfo d: SetItems(DeathLineGrid, d.Lines); break;
+            case ZoneProgress z: SetItems(ZoneCharGrid, z.Characters); SetItems(LootGrid, z.Loot); break;
+            case null when grid == CasterGrid: SpellGrid.ItemsSource = null; break;
+            case null when grid == DeathGrid: DeathLineGrid.ItemsSource = null; break;
+            case null when grid == ZoneGrid: ZoneCharGrid.ItemsSource = LootGrid.ItemsSource = null; break;
+        }
+    }
+
+    void Detail_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowDetail((DataGrid)sender);
+
+    void ChartOption_Click(object sender, RoutedEventArgs e) => UpdateChart();
 
     void UpdateChart()
     {
@@ -340,7 +440,10 @@ public partial class MainWindow : Window
         if (r == null) return;
         var series = r.Damage.Where(a => r.Timeline.ContainsKey(a.Name))
             .Select(a => new ChartSeries(a.Name, r.Timeline[a.Name], ColorOf(a.Name))).ToList();
-        Chart.SetData(series, r.Seconds, r.Deaths, Smoothing);
+        var marks = ShowCasts.IsChecked == true
+            ? r.CastMarks.Select(c => new ChartMark(c.Second, $"{c.Caster}: {c.Spell}", ColorOf(c.Caster))).ToList()
+            : [];
+        Chart.SetData(series, r.Seconds, r.Deaths, Smoothing, ShowTaken.IsChecked == true ? r.TakenTimeline : null, marks);
     }
 
     int Smoothing => SmoothBox.SelectedItem is ComboBoxItem { Tag: string t } ? int.Parse(t) : 5;
@@ -368,7 +471,9 @@ public partial class MainWindow : Window
 
     void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.Source == Tabs && Tabs.SelectedIndex == 1) UpdateChart();
+        if (e.Source != Tabs) return;
+        if (Tabs.SelectedIndex == 1) UpdateChart();
+        if (Tabs.SelectedIndex is MobTab or ZoneTab) Refresh(force: true);
     }
 
     void Smooth_SelectionChanged(object sender, SelectionChangedEventArgs e)
