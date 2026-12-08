@@ -114,7 +114,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         EncounterGrid.ItemsSource = _encounters;
-        foreach (var g in new[] { DamageAbilityGrid, TakenAbilityGrid, HealAbilityGrid }) AbilityColumns(g);
+        AbilityColumns(DamageAbilityGrid, "DPS");
+        AbilityColumns(TakenAbilityGrid, "DPS");
+        AbilityColumns(HealAbilityGrid, "HPS");
         FolderBox.Text = _settings.Folder.Length > 0 ? _settings.Folder
             : DefaultFolders.FirstOrDefault(Directory.Exists) ?? "";
         SinceBox.SelectedIndex = Math.Clamp(_settings.Since, 0, SinceBox.Items.Count - 1);
@@ -158,7 +160,7 @@ public partial class MainWindow : Window
         Close();
     }
 
-    static void AbilityColumns(DataGrid g)
+    static void AbilityColumns(DataGrid g, string rate)
     {
         var num = (Style)Application.Current.Resources["Num"];
         void Col(string header, string path, string? fmt, double width)
@@ -172,6 +174,7 @@ public partial class MainWindow : Window
         }
         g.Columns.Add(new DataGridTextColumn { Header = "Ability", Binding = new System.Windows.Data.Binding("Name"), Width = 320 });
         Col("Total", "Total", "N0", 90);
+        Col(rate, "PerSecond", "N0", 70);
         Col("%", "Pct", "F1", 55);
         Col("Hits", "Hits", "N0", 60);
         Col("Misses", "Misses", "N0", 65);

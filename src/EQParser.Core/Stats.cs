@@ -13,6 +13,8 @@ public sealed class AbilityStat
     public double HitPct => Hits + Misses == 0 ? 0 : 100.0 * Hits / (Hits + Misses);
     public double CritPct => Hits == 0 ? 0 : 100.0 * Crits / Hits;
     public double Pct { get; set; }
+    /// <summary>Total over the length of the selected fights, like the player's own figure.</summary>
+    public double PerSecond { get; set; }
     public long MinOrZero => Min == long.MaxValue ? 0 : Min;
 
     internal void AddHit(long amount, bool crit)
@@ -319,7 +321,11 @@ public static class Stats
             a.Class = reg.ClassOf(a.Name);
             a.Pct = total == 0 ? 0 : 100.0 * a.Total / total;
             a.Abilities.Sort((x, y) => y.Total != x.Total ? y.Total.CompareTo(x.Total) : y.Misses.CompareTo(x.Misses));
-            foreach (var ab in a.Abilities) ab.Pct = a.Total == 0 ? 0 : 100.0 * ab.Total / a.Total;
+            foreach (var ab in a.Abilities)
+            {
+                ab.Pct = a.Total == 0 ? 0 : 100.0 * ab.Total / a.Total;
+                ab.PerSecond = (double)ab.Total / secs;
+            }
         }
         list.RemoveAll(a => a.Total == 0 && a.Hits == 0 && a.Misses == 0);
     }
