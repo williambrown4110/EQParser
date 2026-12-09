@@ -298,7 +298,9 @@ public sealed class LogSession : IDisposable
 
     void LoadHistory(CancellationToken ct)
     {
+        Tracker.Registry.Spells ??= SpellClasses.ForLogFolder(Folder);
         var resumed = Restore();
+        if (Resumed) lock (Tracker.SyncRoot) Tracker.GuessClassesFromCasts();
         if (!Resumed) _store.CoveredFrom = Since ?? DateTime.MinValue;
         var all = new List<ParsedLine>();
         int i = 0;

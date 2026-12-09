@@ -212,6 +212,19 @@ public sealed class FightTracker
         if (cls != null && Registry.OwnerOf(name) == null && EntityRegistry.LooksLikePlayer(name)) Registry.SetClass(name, cls, 0, sure: false);
     }
 
+    void NoteCast(CombatEvent e)
+    {
+        if (Registry.OwnerOf(e.Source) == null && EntityRegistry.LooksLikePlayer(e.Source)) Registry.NoteCast(e.Source, e.Ability);
+    }
+
+    /// <summary>Works out classes again from the casts already held, after the fights came from the saved file.</summary>
+    public void GuessClassesFromCasts()
+    {
+        foreach (var enc in Encounters)
+            foreach (var e in enc.Events)
+                if (e.Kind == EventKind.Cast && Registry.IsFriendly(e.Source)) NoteCast(e);
+    }
+
     /// <summary>True while a fight is going on at <paramref name="t"/>.</summary>
     bool InCombat(Encounter enc, DateTime t) =>
         t >= enc.Start && (t <= enc.End.AddSeconds(3) || enc.Fights.Any(f => !f.Dead && t - f.End <= FightTimeout));
@@ -221,6 +234,7 @@ public sealed class FightTracker
     {
         bool friendly = Registry.IsFriendly(e.Source);
         if (friendly && e.Mods == "song") GuessClass(e.Source, "song");
+        if (friendly && e.Kind == EventKind.Cast) NoteCast(e);
         if (!friendly && Active(e.Source, e.Time) == null) return;
         var enc = Current;
         if (enc != null && InCombat(enc, e.Time)) { enc.Events.Add(e); return; }

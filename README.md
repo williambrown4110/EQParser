@@ -37,8 +37,8 @@ Turn logging on in game (`/log on` on each character). The app finds the default
   coin per hour, what was sold, and what was looted. Select a zone for the per-character numbers.
 - **Timeline extras:** the red area is the damage the group took; the small marks along the bottom are casts.
   Both can be switched off, and both show in the hover box.
-- **Class column:** filled from `/who` (type it once with the group in the zone). Bards, rogues, berserkers and
-  monks are recognised without it, from what they do.
+- **Class column:** worked out from the spells and disciplines each character uses, looked up in the game's
+  `spells_us.txt` (beside the `Logs` folder). A `/who` line overrides the guess and adds the level.
 - **Pop-out meter:** a small always-on-top DPS meter for the current fight.
 
 Fights are saved (`%APPDATA%\EQParser\fights-*.bin`, 60 days) together with how far each log was read, so the
@@ -55,6 +55,7 @@ a time earlier than anything saved reads the logs again from there. **Re-read lo
 | `Core/EntityRegistry.cs` | Who is friendly: log owners, pets (`told you, '...Master.'`, `X`s pet`), and anyone they heal. |
 | `Core/Stats.cs` | All the numbers for one encounter, or several combined: damage, healing, casts, deaths. |
 | `Core/Progress.cs` | The numbers for the whole loaded time: XP, coin and loot per zone, and the mob history. |
+| `Core/SpellClasses.cs` | Which classes have each spell, from the game's spell file; used to name each character's class. |
 | `Core/FightStore.cs` | Saves fights and log positions between runs. |
 | `Core/LogSession.cs` | Seeks each log to the start time (binary search), loads history, then tails the files. |
 

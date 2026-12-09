@@ -21,6 +21,33 @@ public sealed class EntityRegistry
         _classes[name] = (cls, level, sure);
     }
 
+    /// <summary>The game's spell list; without it the class is only known from /who and a few telltale attacks.</summary>
+    public SpellClasses? Spells { get; set; }
+
+    readonly Dictionary<string, (HashSet<string> Seen, int[] Votes)> _casts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Guesses the class from the spells and disciplines a character uses: each different one is a vote for every class
+    /// that has it. A class is named once it has 3 votes and leads; a clicked item's spell is outvoted by the rest.
+    /// </summary>
+    public void NoteCast(string name, string spell)
+    {
+        if (Spells == null || (_classes.TryGetValue(name, out var known) && known.Sure)) return;
+        ushort mask = Spells.MaskOf(spell);
+        if (mask == 0) return;
+        if (!_casts.TryGetValue(name, out var c)) _casts[name] = c = (new HashSet<string>(StringComparer.Ordinal), new int[SpellClasses.Names.Length]);
+        if (!c.Seen.Add(spell)) return;
+        int best = -1, second = 0;
+        for (int i = 0; i < c.Votes.Length; i++)
+        {
+            if ((mask & (1 << i)) != 0) c.Votes[i]++;
+            if (best < 0 || c.Votes[i] > c.Votes[best]) { if (best >= 0) second = Math.Max(second, c.Votes[best]); best = i; }
+            else second = Math.Max(second, c.Votes[i]);
+        }
+        if (c.Votes[best] >= 3 && c.Votes[best] > second)
+            _classes[name] = (SpellClasses.Names[best], _classes.TryGetValue(name, out var old) ? old.Level : 0, false);
+    }
+
     /// <summary>"Rogue" or "46 Rogue" when the level is known; empty when the class is not known.</summary>
     public string ClassOf(string name) =>
         _classes.TryGetValue(name, out var c) ? c.Level > 0 ? $"{c.Level} {c.Class}" : c.Class : "";

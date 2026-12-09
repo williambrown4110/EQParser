@@ -147,6 +147,24 @@ static int SelfTest()
     if (zones.Count != 1 || zones[0].Zone != "Karnor's Castle" || zones[0].Kills != 1 || zones[0].Items != 1)
     { fails++; Console.WriteLine("FAIL: progress"); }
 
+    // Class from the spell file: field 2 is the name, fields 37-52 the level per class (255 = cannot cast).
+    static string SpellLine(string name, params int[] classes) =>
+        $"1^{name}^" + string.Concat(Enumerable.Repeat("0^", 34)) +
+        string.Concat(Enumerable.Range(0, 16).Select(i => (classes.Contains(i) ? "40" : "255") + "^")) + "0^";
+    var sc = new SpellClasses();
+    sc.AddLine(SpellLine("Flame Lick", 3, 5));          // ranger and druid
+    sc.AddLine(SpellLine("Snare", 3, 5));
+    sc.AddLine(SpellLine("Call of Sky", 3));            // ranger only
+    sc.AddLine(SpellLine("Spirit of Wolf", 3, 5, 9, 14));
+    sc.AddLine(SpellLine("Complete Heal", 1));          // a clicked item: one cleric vote
+    var cr = new EntityRegistry { Spells = sc };
+    cr.NoteCast("Tester", "Flame Lick"); cr.NoteCast("Tester", "Snare"); cr.NoteCast("Tester", "Spirit of Wolf");
+    string tied = cr.ClassOf("Tester");
+    cr.NoteCast("Tester", "Complete Heal"); cr.NoteCast("Tester", "Snare"); cr.NoteCast("Tester", "Call of Sky");
+    if (tied != "" || cr.ClassOf("Tester") != "Ranger") { fails++; Console.WriteLine($"FAIL: class from spells '{tied}' '{cr.ClassOf("Tester")}'"); }
+    cr.SetClass("Tester", "Druid", 50, sure: true); cr.NoteCast("Tester", "Call of Sky");
+    if (cr.ClassOf("Tester") != "50 Druid") { fails++; Console.WriteLine("FAIL: /who must win over the spell guess"); }
+
     Console.WriteLine(fails == 0 ? "selftest: all passed" : $"selftest: {fails} failed");
     return fails == 0 ? 0 : 1;
 }
