@@ -15,7 +15,7 @@ public sealed class MeterWindow : Window
     public MeterWindow()
     {
         Title = "DPS meter";
-        Width = 320;
+        Width = 380;
         SizeToContent = SizeToContent.Height;
         Topmost = true;
         ShowInTaskbar = false;
@@ -39,10 +39,12 @@ public sealed class MeterWindow : Window
             g.Children.Add(new Border
             {
                 Background = new SolidColorBrush(colorOf(a.Name)) { Opacity = 0.6 }, CornerRadius = new CornerRadius(2),
-                HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(2, 296 * a.Total / max),
+                HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(2, 356 * a.Total / max),
             });
             var row = new DockPanel { Margin = new Thickness(6, 0, 6, 0) };
-            var right = new TextBlock { Text = $"{a.PerSecond:N0}  ({a.Pct:F0}%)", VerticalAlignment = VerticalAlignment.Center };
+            // Rolling figure: the last six seconds of the fight, beside the whole-fight average.
+            long recent = r.Timeline.TryGetValue(a.Name, out var line) ? line.Skip(Math.Max(0, line.Length - 6)).Sum() : 0;
+            var right = new TextBlock { Text = $"{recent / 6.0:N0} now   ·   {a.PerSecond:N0}  ({a.Pct:F0}%)", VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(right, Dock.Right);
             row.Children.Add(right);
             row.Children.Add(new TextBlock { Text = a.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });

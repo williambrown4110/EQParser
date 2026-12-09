@@ -14,9 +14,10 @@ public sealed class NameMask
     {
         _reg = reg;
         var names = reg.Players.Concat(reg.Allies).Concat(reg.Classes.Keys)
+            .Concat(reg.Identities.Where(kv => kv.Value.Type == IdentityType.Player).Select(kv => kv.Key))
             .Where(n => reg.OwnerOf(n) == null).Distinct(StringComparer.Ordinal)
             .OrderBy(n => n, StringComparer.Ordinal);
-        foreach (var g in names.GroupBy(n => reg.Classes.TryGetValue(n, out var c) ? c.Class : "Player"))
+        foreach (var g in names.GroupBy(n => reg.ClassNameOf(n) is { Length: > 0 } c ? c : "Player"))
         {
             var list = g.ToList();
             for (int i = 0; i < list.Count; i++)

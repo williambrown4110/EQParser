@@ -17,12 +17,43 @@ public sealed class AbilityStat
     public double PerSecond { get; set; }
     public long MinOrZero => Min == long.MaxValue ? 0 : Min;
 
-    internal void AddHit(long amount, bool crit)
+    /// <summary>How many hits carried each special tag from the log's brackets: Double Bow Shot, Twincast, Flurry...</summary>
+    public Dictionary<string, int> Specials { get; } = new(StringComparer.Ordinal);
+    public string SpecialsText => string.Join("   ", Specials.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}"));
+
+    internal void AddHit(long amount, bool crit, string mods = "")
     {
         Total += amount; Hits++;
         if (crit) Crits++;
         if (amount > Max) Max = amount;
         if (amount < Min) Min = amount;
+        if (mods.Length > 0)
+            foreach (var tag in SpecialTags.Of(mods)) Specials[tag] = Specials.GetValueOrDefault(tag) + 1;
+    }
+}
+
+/// <summary>Splits the log's "(Lucky Critical Double Bow Shot)" text into its tags.</summary>
+public static class SpecialTags
+{
+    static readonly string[] Phrases =
+    [
+        "Double Bow Shot", "Crippling Blow", "Finishing Blow", "Slay Undead", "Wild Rampage", "Deadly Strike",
+    ];
+
+    /// <summary>"Critical" is left out: the crit columns already count it.</summary>
+    public static List<string> Of(string mods)
+    {
+        var tags = new List<string>();
+        foreach (var p in Phrases)
+        {
+            int i = mods.IndexOf(p, StringComparison.Ordinal);
+            if (i < 0) continue;
+            tags.Add(p);
+            mods = mods.Remove(i, p.Length);
+        }
+        foreach (var word in mods.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            if (word != "Critical") tags.Add(word);
+        return tags;
     }
 }
 
@@ -44,6 +75,15 @@ public sealed class ActorStat
     public Dictionary<MissKind, int> Avoided { get; } = new();
     /// <summary>Healing only: heal over the target's max HP.</summary>
     public long Overheal { get; set; }
+    /// <summary>
+    /// Seconds this character was doing something: seconds with activity, plus the gaps between them of 10 seconds
+    /// or less. Longer pauses are left out. The rates above still use the whole fight.
+    /// </summary>
+    public int ActiveSeconds { get; set; }
+    /// <summary>Active time as a share of the fight time.</summary>
+    public double ActivePct { get; set; }
+    /// <summary>Seconds with activity: encounter number in the high half, second within it in the low half.</summary>
+    internal readonly HashSet<long> Busy = new();
     public List<AbilityStat> Abilities { get; } = new();
     internal readonly Dictionary<string, AbilityStat> ByName = new(StringComparer.Ordinal);
 
@@ -127,6 +167,15 @@ public sealed class DeathInfo
     public List<DeathLine> Lines { get; } = new();
 }
 
+/// <summary>One stretch of the report's seconds during which a spell or discipline with a duration was up.</summary>
+public sealed class BuffBar
+{
+    public required string Caster { get; init; }
+    public required string Spell { get; init; }
+    public int Start { get; init; }
+    public int End { get; init; }
+}
+
 public sealed class EncounterReport
 {
     /// <summary>The fights this report covers, oldest first. More than one = a combined report.</summary>
@@ -152,10 +201,21 @@ public sealed class EncounterReport
     public List<CastMark> CastMarks { get; } = new();
     /// <summary>Deaths on our side, with what led to each.</summary>
     public List<DeathInfo> DeathInfos { get; } = new();
+    /// <summary>Our spells and disciplines that last a while, as bars over the fight time.</summary>
+    public List<BuffBar> Buffs { get; } = new();
 }
 
 public static class Stats
 {
+    /// <summary>Whose row an action goes on: the pet's owner when pets are combined, the group when grouping.</summary>
+    public static string Credit(EntityRegistry reg, string name, bool combinePets, bool byGroup)
+    {
+        string who = reg.CreditTo(name, combinePets);
+        if (!byGroup) return who;
+        string group = reg.GroupOf(reg.OwnerOf(who) ?? who);
+        return group.Length > 0 ? "Group: " + group : who;
+    }
+
     public static string AbilityLabel(CombatEvent e) => e.Kind switch
     {
         EventKind.Melee or EventKind.Miss => char.ToUpperInvariant(e.Ability[0]) + e.Ability[1..],
@@ -168,9 +228,12 @@ public static class Stats
     /// Builds all the numbers for one encounter, or several combined (their fight times are laid end to end).
     /// Call with the tracker locked.
     /// </summary>
-    public static EncounterReport Build(IReadOnlyList<Encounter> encounters, EntityRegistry reg, bool combinePets, NameMask? mask = null)
+    public static EncounterReport Build(IReadOnlyList<Encounter> encounters, EntityRegistry reg, bool combinePets, NameMask? mask = null,
+        bool byGroup = false)
     {
         string N(string name) => mask?.Of(name) ?? name;
+        string Credit(string name, bool pets) => Stats.Credit(reg, name, pets, byGroup);
+        var casts = new List<(string Caster, string Spell, DateTime Time, int Seconds)>();
         var lengths = encounters.Select(e => Math.Max(1, (int)e.Duration.TotalSeconds)).ToArray();
         int secs = Math.Max(1, lengths.Sum());
         var r = new EncounterReport { Encounters = encounters, Seconds = secs, TakenTimeline = new long[secs] };
@@ -200,17 +263,21 @@ public static class Stats
         {
             var e = encounters[n].Events[i];
             int sec = offset + Math.Clamp((int)(e.Time - encounters[n].Start).TotalSeconds, 0, lengths[n] - 1);
+            long busy = ((long)n << 32) | (uint)(sec - offset);
             switch (e.Kind)
             {
                 case EventKind.Heal:
                 {
-                    var who = reg.CreditTo(e.Source, combinePets);
+                    var who = Credit(e.Source, combinePets);
                     var a = Get(healed, r.Healing, who);
+                    a.Busy.Add(busy);
                     long over = e.Full > e.Amount ? e.Full - e.Amount : 0;
                     a.Total += e.Amount; a.Hits++; a.Overheal += over;
                     if (e.IsCrit) a.Crits++;
                     if (e.Amount > a.Max) a.Max = e.Amount;
-                    a.Ability($"{e.Ability} → {N(e.Target)}").AddHit(e.Amount, e.IsCrit);
+                    string heal = $"{e.Ability} → {N(e.Target)}";
+                    if (who != e.Source) heal = $"{N(e.Source)}: {heal}";
+                    a.Ability(heal).AddHit(e.Amount, e.IsCrit, e.Mods);
                     r.TotalHealing += e.Amount;
                     break;
                 }
@@ -223,10 +290,22 @@ public static class Stats
                     var c = Caster(e.Source);
                     c.Casts++; c.Spell(e.Ability).Casts++;
                     if (c.Friendly) r.CastMarks.Add(new CastMark { Caster = N(e.Source), Spell = e.Ability, Second = sec });
+                    if (c.Friendly && reg.Spells?.DurationOf(e.Ability) is int lasts and >= MinBuffSeconds)
+                        casts.Add((N(e.Source), e.Ability, e.Time, lasts));
                     break;
                 }
-                case EventKind.Interrupt: { var c = Caster(e.Source); c.Interrupted++; c.Spell(e.Ability).Interrupted++; break; }
-                case EventKind.Fizzle: { var c = Caster(e.Source); c.Fizzled++; c.Spell(e.Ability).Fizzled++; break; }
+                case EventKind.Interrupt:
+                case EventKind.Fizzle:
+                {
+                    var c = Caster(e.Source);
+                    if (e.Kind == EventKind.Interrupt) { c.Interrupted++; c.Spell(e.Ability).Interrupted++; }
+                    else { c.Fizzled++; c.Spell(e.Ability).Fizzled++; }
+                    // The cast never landed: take its bar away again.
+                    string caster = N(e.Source);
+                    int last = casts.FindLastIndex(x => x.Caster == caster && x.Spell == e.Ability && (e.Time - x.Time).TotalSeconds is >= 0 and <= 30);
+                    if (last >= 0) casts.RemoveAt(last);
+                    break;
+                }
                 case EventKind.Resist: { var c = Caster(e.Source); c.Resisted++; c.Spell(e.Ability).Resisted++; break; }
                 case EventKind.Awaken: Caster(e.Source).MezBroken++; break;
                 case EventKind.Loot: break;
@@ -235,8 +314,9 @@ public static class Stats
                     bool outgoing = !reg.IsFriendly(e.Target);
                     if (outgoing)
                     {
-                        var who = reg.CreditTo(e.Source, combinePets);
+                        var who = Credit(e.Source, combinePets);
                         var a = Get(dealt, r.Damage, who);
+                        a.Busy.Add(busy);
                         string label = AbilityLabel(e);
                         if (who != e.Source) label = $"{N(e.Source)}: {label}";
                         var ab = a.Ability(label);
@@ -244,7 +324,7 @@ public static class Stats
                         a.Total += e.Amount; a.Hits++;
                         if (e.IsCrit) a.Crits++;
                         if (e.Amount > a.Max) a.Max = e.Amount;
-                        ab.AddHit(e.Amount, e.IsCrit);
+                        ab.AddHit(e.Amount, e.IsCrit, e.Mods);
                         r.TotalDamage += e.Amount;
                         string shown = N(who);
                         if (!r.Timeline.TryGetValue(shown, out var tl)) r.Timeline[shown] = tl = new long[secs];
@@ -252,7 +332,8 @@ public static class Stats
                     }
                     else
                     {
-                        var a = Get(taken, r.Taken, reg.CreditTo(e.Target, false));
+                        var a = Get(taken, r.Taken, Credit(e.Target, false));
+                        a.Busy.Add(busy);
                         var ab = a.Ability($"{N(e.Source)}: {AbilityLabel(e)}");
                         if (e.Kind == EventKind.Miss)
                         {
@@ -263,12 +344,26 @@ public static class Stats
                         a.Total += e.Amount; a.Hits++;
                         if (e.IsCrit) a.Crits++;
                         if (e.Amount > a.Max) a.Max = e.Amount;
-                        ab.AddHit(e.Amount, e.IsCrit);
+                        ab.AddHit(e.Amount, e.IsCrit, e.Mods);
                         r.TotalTaken += e.Amount;
                         r.TakenTimeline[sec] += e.Amount;
                     }
                     break;
                 }
+            }
+        }
+
+        // A spell stays up in real time, so it can cover part of a later fight too: one bar per fight it overlaps.
+        foreach (var c in casts)
+        {
+            var until = c.Time.AddSeconds(c.Seconds);
+            int at = 0;
+            for (int n = 0; n < encounters.Count; at += lengths[n], n++)
+            {
+                int from = (int)Math.Floor((c.Time - encounters[n].Start).TotalSeconds);
+                int to = (int)Math.Ceiling((until - encounters[n].Start).TotalSeconds);
+                if (to <= 0 || from >= lengths[n]) continue;
+                r.Buffs.Add(new BuffBar { Caster = c.Caster, Spell = c.Spell, Start = at + Math.Max(0, from), End = at + Math.Min(lengths[n], to) });
             }
         }
 
@@ -278,6 +373,24 @@ public static class Stats
         r.Casters.Sort((a, b) => a.Friendly != b.Friendly ? b.Friendly.CompareTo(a.Friendly) : b.Casts.CompareTo(a.Casts));
         foreach (var c in r.Casters) c.Spells.Sort((a, b) => b.Casts.CompareTo(a.Casts));
         return r;
+    }
+
+    /// <summary>Shorter effects than this (nukes with a one-tick rider, stuns) are not worth a bar.</summary>
+    const int MinBuffSeconds = 12;
+
+    /// <summary>Seconds with activity plus the gaps of 10 seconds or less between them, per fight.</summary>
+    static int ActiveSeconds(HashSet<long> busy)
+    {
+        if (busy.Count == 0) return 0;
+        var keys = busy.ToArray();
+        Array.Sort(keys);
+        int total = 1;
+        for (int i = 1; i < keys.Length; i++)
+        {
+            long gap = keys[i] - keys[i - 1];
+            total += (keys[i] >> 32) == (keys[i - 1] >> 32) && gap <= 10 ? (int)gap : 1;
+        }
+        return total;
     }
 
     /// <summary>How long before a death the story of it starts.</summary>
@@ -320,6 +433,8 @@ public static class Stats
         foreach (var a in list)
         {
             a.PerSecond = (double)a.Total / secs;
+            a.ActiveSeconds = Math.Min(secs, ActiveSeconds(a.Busy));
+            a.ActivePct = 100.0 * a.ActiveSeconds / secs;
             a.Pct = total == 0 ? 0 : 100.0 * a.Total / total;
             a.Abilities.Sort((x, y) => y.Total != x.Total ? y.Total.CompareTo(x.Total) : y.Misses.CompareTo(x.Misses));
             foreach (var ab in a.Abilities)

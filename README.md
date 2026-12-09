@@ -42,9 +42,20 @@ Turn logging on in game (`/log on` on each character). The app finds the default
   Both can be switched off, and both show in the hover box.
 - **Class column:** worked out from the spells and disciplines each character uses, looked up in the game's
   `spells_us.txt` (beside the `Logs` folder). A `/who` line overrides the guess and adds the level.
+- **Active and Specials columns:** Active is how long each character was actually doing something (pauses over
+  10 seconds left out); Specials counts the tagged hits per ability: Double Bow Shot, Twincast, Flurry and so on.
+- **Buffs:** bars showing when each lasting spell or discipline was up during the selected fights. Lengths come
+  from `spells_us.txt`, so focus-item extensions are not included.
+- **Trends:** each character's DPS in every listed fight, oldest on the left, averaged over 1 to 25 fights: the
+  place to see whether a change to a character moved its numbers.
+- **Names:** correct what a name is (player, pet or mob), its class or its pet owner, and give characters a group
+  label. **By group** then totals each group on one row. Corrections are remembered.
+- **Raid members without a log:** anyone attacking a mob your characters are fighting is treated as on your side.
+- **Export:** right-click any table to copy it or save it as a CSV file.
 - **Hide names:** shows each character as its class ("Ranger", or "Rogue 1" and "Rogue 2"; "Player 1" when the class
   is not known) in every tab, the meter and the copied parse, for screenshots. Pets become "Shaman's pet".
-- **Pop-out meter:** a small always-on-top DPS meter for the current fight.
+- **Pop-out meter:** a small always-on-top DPS meter for the current fight, with each character's DPS over the
+  last six seconds beside the whole-fight figure.
 
 Fights are saved (`%APPDATA%\EQParser\fights-*.bin`, 60 days) together with how far each log was read, so the
 next start reads only what the game wrote since. The time box then only chooses how far back the list goes; picking
@@ -59,6 +70,7 @@ a time earlier than anything saved reads the logs again from there. **Re-read lo
 | `Core/FightTracker.cs` | One fight per NPC (ends on death or 30 s quiet); overlapping fights form an encounter. |
 | `Core/EntityRegistry.cs` | Who is friendly: log owners, pets (`told you, '...Master.'`, `X`s pet`), and anyone they heal. |
 | `Core/Stats.cs` | All the numbers for one encounter, or several combined: damage, healing, casts, deaths. |
+| `Core/Trends.cs` | Each character's DPS per fight, for the trend chart. |
 | `Core/Progress.cs` | The numbers for the whole loaded time: XP, coin and loot per zone, and the mob history. |
 | `Core/SpellClasses.cs` | Which classes have each spell, from the game's spell file; used to name each character's class. |
 | `Core/FightStore.cs` | Saves fights and log positions between runs. |

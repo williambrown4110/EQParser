@@ -15,15 +15,12 @@
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="10,8">
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                <CheckBox x:Name="HideNames" Content="Hide names" Margin="10,0" Click="Option_Click" ToolTip="Show each character as its class instead of its name, for screenshots and pasted parses" />
-                <CheckBox x:Name="CombinePets" Content="Pets with owners" IsChecked="True" Margin="10,0" Click="Option_Click" />
-                <CheckBox x:Name="FollowLive" Content="Follow live" IsChecked="True" Margin="10,0" Click="Option_Click" />
                 <Button Content="Copy parse" Click="Copy_Click" Margin="6,0,0,0" ToolTip="Copy a one-line summary of the selected fight, ready to paste into chat" />
                 <Button Content="Pop-out meter" Click="Meter_Click" Margin="6,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="Log folder" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox x:Name="FolderBox" Width="300" VerticalContentAlignment="Center" />
+                <TextBox x:Name="FolderBox" Width="330" VerticalContentAlignment="Center" />
                 <Button Content="Browse..." Click="Browse_Click" Margin="6,0" />
                 <ComboBox x:Name="SinceBox" Width="140" Margin="6,0" SelectedIndex="1">
                     <ComboBoxItem Content="Last hour" />
@@ -63,7 +60,15 @@
 
             <DockPanel Grid.Column="2">
                 <StackPanel DockPanel.Dock="Top" Margin="4,0,0,6">
-                    <TextBlock x:Name="HeaderText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <DockPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <CheckBox x:Name="HideNames" Content="Hide names" Margin="10,0" Click="Option_Click" ToolTip="Show each character as its class instead of its name, for screenshots and pasted parses" />
+                            <CheckBox x:Name="ByGroup" Content="By group" Margin="10,0" Click="Option_Click" ToolTip="Total the characters of each group on one row. Give characters a group in the Names tab." />
+                            <CheckBox x:Name="CombinePets" Content="Pets with owners" IsChecked="True" Margin="10,0" Click="Option_Click" />
+                            <CheckBox x:Name="FollowLive" Content="Follow live" IsChecked="True" Margin="10,0" Click="Option_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="HeaderText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
                     <TextBlock x:Name="SubHeaderText" Opacity="0.75" />
                 </StackPanel>
                 <TabControl x:Name="Tabs" SelectionChanged="Tabs_SelectionChanged">
@@ -80,6 +85,7 @@
                                     <DataGridTextColumn Header="Class" Binding="{Binding Class}" Width="110" />
                                     <DataGridTemplateColumn Header="Damage" CellTemplate="{StaticResource BarCell}" Width="230" SortMemberPath="Total" />
                                     <DataGridTextColumn Header="DPS" Binding="{Binding PerSecond, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Active" Binding="{Binding ActiveSeconds, StringFormat={}{0}s}" ElementStyle="{StaticResource Num}" Width="65" />
                                     <DataGridTextColumn Header="%" Binding="{Binding Pct, StringFormat=F1}" ElementStyle="{StaticResource Num}" Width="60" />
                                     <DataGridTextColumn Header="Hits" Binding="{Binding Hits, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
                                     <DataGridTextColumn Header="Hit %" Binding="{Binding HitPct, StringFormat=F0}" ElementStyle="{StaticResource Num}" Width="65" />
@@ -91,7 +97,7 @@
                             <DataGrid x:Name="DamageAbilityGrid" Grid.Row="2" />
                         </Grid>
                     </TabItem>
-                    <TabItem Header="Timeline">
+                    <TabItem x:Name="ChartTab" Header="Timeline">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="4,6">
                                 <TextBlock Text="Smoothing" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -120,6 +126,7 @@
                                     <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="170" />
                                     <DataGridTemplateColumn Header="Taken" CellTemplate="{StaticResource BarCell}" Width="230" SortMemberPath="Total" />
                                     <DataGridTextColumn Header="Per sec" Binding="{Binding PerSecond, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Active" Binding="{Binding ActiveSeconds, StringFormat={}{0}s}" ElementStyle="{StaticResource Num}" Width="65" />
                                     <DataGridTextColumn Header="Hits" Binding="{Binding Hits, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
                                     <DataGridTextColumn Header="Max hit" Binding="{Binding Max, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
                                     <DataGridTextColumn Header="Avoided" Binding="{Binding AvoidedText}" Width="*" />
@@ -141,6 +148,7 @@
                                     <DataGridTextColumn Header="Healer" Binding="{Binding Name}" Width="170" />
                                     <DataGridTemplateColumn Header="Healed" CellTemplate="{StaticResource BarCell}" Width="230" SortMemberPath="Total" />
                                     <DataGridTextColumn Header="HPS" Binding="{Binding PerSecond, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="80" />
+                                    <DataGridTextColumn Header="Active" Binding="{Binding ActiveSeconds, StringFormat={}{0}s}" ElementStyle="{StaticResource Num}" Width="65" />
                                     <DataGridTextColumn Header="%" Binding="{Binding Pct, StringFormat=F1}" ElementStyle="{StaticResource Num}" Width="60" />
                                     <DataGridTextColumn Header="Heals" Binding="{Binding Hits, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="65" />
                                     <DataGridTextColumn Header="Overheal" Binding="{Binding Overheal, StringFormat=N0}" ElementStyle="{StaticResource Num}" Width="90" />
@@ -182,6 +190,15 @@
                             </DataGrid>
                         </Grid>
                     </TabItem>
+                    <TabItem x:Name="BuffTab" Header="Buffs">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Margin="4,6" Opacity="0.7" TextWrapping="Wrap"
+                                       Text="When each lasting spell or discipline was up in the selected fights. Lengths come from the game's spell file, so extensions from focus items are not included, and buffs cast well before the pull are not shown." />
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <local:BuffChart x:Name="BuffView" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </TabItem>
                     <TabItem Header="Deaths">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -212,7 +229,23 @@
                             </DataGrid>
                         </Grid>
                     </TabItem>
-                    <TabItem Header="Mob history">
+                    <TabItem x:Name="TrendTab" Header="Trends">
+                        <DockPanel>
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Top" Margin="4,6">
+                                <TextBlock Text="Average over" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ComboBox x:Name="TrendSmoothBox" Width="110" SelectedIndex="1" SelectionChanged="TrendSmooth_SelectionChanged">
+                                    <ComboBoxItem Content="1 fight" Tag="1" />
+                                    <ComboBoxItem Content="5 fights" Tag="5" />
+                                    <ComboBoxItem Content="10 fights" Tag="10" />
+                                    <ComboBoxItem Content="25 fights" Tag="25" />
+                                </ComboBox>
+                                <TextBlock Margin="16,0,0,0" VerticalAlignment="Center" Opacity="0.7"
+                                           Text="Each character's DPS in every listed fight, oldest on the left. Hover for the fight." />
+                            </StackPanel>
+                            <local:TrendChart x:Name="TrendView" Margin="0,4,0,0" />
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem x:Name="MobTab" Header="Mob history">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" Margin="4,6" Opacity="0.7"
                                        Text="Every mob fought in the loaded time, not only the selected fights. Avg damage is close to its hit points; XP is percent of a level per character." />
@@ -234,7 +267,7 @@
                             </DataGrid>
                         </DockPanel>
                     </TabItem>
-                    <TabItem Header="XP and loot">
+                    <TabItem x:Name="ZoneTab" Header="XP and loot">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -286,6 +319,23 @@
                                 </DataGrid.Columns>
                             </DataGrid>
                         </Grid>
+                    </TabItem>
+                    <TabItem x:Name="NamesTab" Header="Names">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Margin="4,6" Opacity="0.7" TextWrapping="Wrap"
+                                       Text="Correct what a name is: double-click a cell in the last four columns. Type fixes a pet or raid member shown as a mob (or the other way round), Class overrides the guess, Pet owner says whose pet it is, and Group is any label you like for the By group totals. The numbers change straight away; press Re-read logs to rebuild the fight list as well." />
+                            <DataGrid x:Name="NamesGrid" IsReadOnly="False" CellEditEnding="Names_CellEditEnding">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" IsReadOnly="True" Width="150" />
+                                    <DataGridTextColumn Header="Seen as" Binding="{Binding Seen}" IsReadOnly="True" Width="165" />
+                                    <DataGridTextColumn Header="Class seen" Binding="{Binding ClassSeen}" IsReadOnly="True" Width="120" />
+                                    <DataGridComboBoxColumn x:Name="NamesTypeColumn" Header="Type" SelectedItemBinding="{Binding Type}" Width="90" />
+                                    <DataGridComboBoxColumn x:Name="NamesClassColumn" Header="Class" SelectedItemBinding="{Binding Class}" Width="130" />
+                                    <DataGridTextColumn Header="Pet owner" Binding="{Binding Owner}" Width="130" />
+                                    <DataGridTextColumn Header="Group" Binding="{Binding Group}" Width="100" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
                     </TabItem>
                 </TabControl>
             </DockPanel>

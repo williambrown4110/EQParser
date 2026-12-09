@@ -173,6 +173,45 @@ static int SelfTest()
     string masked = string.Join("|", new[] { "Aaa", "Bbb", "Ccc", "Ddd", "Jobober", "Aaa`s pet", "a murkglider" }.Select(nm.Of));
     if (masked != "Shaman|Rogue 1|Rogue 2|Player 1|Shaman's pet|Shaman's pet|a murkglider") { fails++; Console.WriteLine("FAIL: name mask " + masked); }
 
+    // Active time, special hits, raid members, buff bars, groups, corrections and trends on one small fight.
+    var sp = new SpellClasses();
+    sp.AddLine("1^Hawk Eye^" + string.Concat(Enumerable.Repeat("0^", 9)) + "11^20^" + string.Concat(Enumerable.Repeat("0^", 40)));
+    if (sp.DurationOf("Hawk Eye") != 120) { fails++; Console.WriteLine($"FAIL: spell duration {sp.DurationOf("Hawk Eye")}"); }
+    var t2 = new FightTracker();
+    t2.Registry.AddPlayer(O);
+    t2.Registry.Spells = sp;
+    void Feed2(int sec, string msg)
+    {
+        var p = LineParser.ParseMessage(O, msg)!;
+        p.Time = t0.AddSeconds(sec); p.LogOwner = O;
+        if (p.Event != null) { p.Event.Time = p.Time; p.Event.LogOwner = O; }
+        t2.Add(p);
+    }
+    Feed2(0, "You shoot a murkglider for 100 points of damage. (Critical Double Bow Shot)");
+    Feed2(5, "You shoot a murkglider for 100 points of damage. (Double Bow Shot)");
+    Feed2(20, "You slash a murkglider for 50 points of damage. (Flurry)");
+    Feed2(21, "Bobby pierces a murkglider for 70 points of damage.");
+    Feed2(22, "A murkglider hits Bobby for 30 points of damage.");
+    Feed2(23, "You begin casting Hawk Eye.");
+    Feed2(24, "You have slain a murkglider!");
+    var rep = Stats.Build(t2.Encounters, t2.Registry, true);
+    var me = rep.Damage.FirstOrDefault(a => a.Name == O);
+    string got = $"{me?.ActiveSeconds} | {me?.Abilities.FirstOrDefault(a => a.Name == "Shoot")?.SpecialsText} | "
+        + $"{string.Join(",", rep.Damage.Select(a => a.Name))} | {string.Join(",", rep.Taken.Select(a => $"{a.Name} {a.Total}"))} | "
+        + string.Join(",", rep.Buffs.Select(b => $"{b.Caster} {b.Spell} {b.Start}-{b.End}"));
+    string want = $"7 | Double Bow Shot 2 | {O},Bobby | Bobby 30 | {O} Hawk Eye 23-25";
+    if (got != want) { fails++; Console.WriteLine($"FAIL: report extras got [{got}] want [{want}]"); }
+    var trend = Trends.Build(t2.Encounters, t2.Registry, true);
+    if (trend.Count != 1 || trend[0].Dps[O] != 10 || trend[0].Dps["Bobby"] != 70 / 25.0) { fails++; Console.WriteLine("FAIL: trends"); }
+    t2.Registry.SetIdentity("Bobby", new Identity { Group = "2", Class = "Rogue" });
+    var grouped = Stats.Build(t2.Encounters, t2.Registry, true, null, byGroup: true);
+    if (grouped.Damage.FirstOrDefault(a => a.Name == "Group: 2")?.Total != 70 || t2.Registry.ClassOf("Bobby") != "Rogue")
+    { fails++; Console.WriteLine("FAIL: group view or class correction"); }
+    t2.Registry.SetIdentity("Bobby", new Identity { Type = IdentityType.Mob });
+    if (t2.Registry.IsFriendly("Bobby")) { fails++; Console.WriteLine("FAIL: a name corrected to Mob must not be friendly"); }
+    t2.Registry.SetIdentity("Bobby", new Identity());
+    if (!t2.Registry.IsFriendly("Bobby") || t2.Registry.Identities.Count != 0) { fails++; Console.WriteLine("FAIL: clearing a correction"); }
+
     Console.WriteLine(fails == 0 ? "selftest: all passed" : $"selftest: {fails} failed");
     return fails == 0 ? 0 : 1;
 }

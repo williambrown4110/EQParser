@@ -10,14 +10,27 @@ public sealed class SpellClasses
         "Warrior", "Cleric", "Paladin", "Ranger", "Shadow Knight", "Druid", "Monk", "Bard",
         "Rogue", "Shaman", "Necromancer", "Wizard", "Magician", "Enchanter", "Beastlord", "Berserker",
     };
+    const int FormulaField = 11, TicksField = 12;   // how long the effect lasts: a formula number and 6-second ticks
     const int FirstClassField = 36;   // 16 fields, one level per class; 255 = the class cannot cast it
 
     readonly Dictionary<string, ushort> _mask = new(StringComparer.Ordinal);
+    readonly Dictionary<string, int> _seconds = new(StringComparer.Ordinal);
 
     public int Count => _mask.Count;
 
     /// <summary>One bit per class in <see cref="Names"/>; 0 when the spell is unknown or no class has it.</summary>
     public ushort MaskOf(string spell) => _mask.TryGetValue(spell, out var m) ? m : (ushort)0;
+
+    /// <summary>
+    /// About how long the spell's effect lasts, in seconds; 0 when it has no duration or is permanent. This is the
+    /// file's own figure: focus items and abilities that extend it are not known.
+    /// </summary>
+    public int DurationOf(string spell) => _seconds.GetValueOrDefault(spell);
+
+    public void AddDuration(string spell, int seconds)
+    {
+        if (seconds > _seconds.GetValueOrDefault(spell)) _seconds[spell] = seconds;
+    }
 
     public void Add(string spell, ushort mask)
     {
@@ -51,6 +64,7 @@ public sealed class SpellClasses
         var span = line.AsSpan();
         string? name = null;
         ushort mask = 0;
+        int formula = 0, ticks = 0;
         for (int field = 0; field < FirstClassField + Names.Length; field++)
         {
             int end = span.IndexOf('^');
@@ -58,9 +72,13 @@ public sealed class SpellClasses
             var value = span[..end];
             span = span[(end + 1)..];
             if (field == 1) name = value.ToString();
+            else if (field == FormulaField) int.TryParse(value, out formula);
+            else if (field == TicksField) int.TryParse(value, out ticks);
             else if (field >= FirstClassField && int.TryParse(value, out int level) && level is >= 1 and <= 254)
                 mask |= (ushort)(1 << (field - FirstClassField));
         }
-        if (name is { Length: > 0 }) Add(name, mask);
+        if (name is not { Length: > 0 }) return;
+        Add(name, mask);
+        if (formula is not (0 or 50 or 51) && ticks > 0) AddDuration(name, ticks * 6);   // 50 and 51 = permanent
     }
 }

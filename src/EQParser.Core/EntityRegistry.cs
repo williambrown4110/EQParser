@@ -1,5 +1,19 @@
 namespace EQParser.Core;
 
+public enum IdentityType { Auto, Player, Pet, Mob }
+
+/// <summary>What the user says a name is, overriding what the parser worked out. Empty fields leave that part alone.</summary>
+public sealed class Identity
+{
+    public IdentityType Type { get; set; }
+    public string Class { get; set; } = "";
+    /// <summary>For a pet: whose it is.</summary>
+    public string Owner { get; set; } = "";
+    /// <summary>A group name of the user's choosing, for the "By group" totals.</summary>
+    public string Group { get; set; } = "";
+    public bool IsEmpty => Type == IdentityType.Auto && Class.Length == 0 && Owner.Length == 0 && Group.Length == 0;
+}
+
 /// <summary>Knows who is on our side: log owners, their pets, and anyone they heal.</summary>
 public sealed class EntityRegistry
 {
@@ -8,6 +22,23 @@ public sealed class EntityRegistry
     readonly HashSet<string> _allies = new(StringComparer.Ordinal);
 
     readonly Dictionary<string, (string Class, int Level, bool Sure)> _classes = new(StringComparer.Ordinal);
+
+    readonly Dictionary<string, Identity> _fixed = new(StringComparer.Ordinal);
+
+    /// <summary>The user's corrections, by name.</summary>
+    public IReadOnlyDictionary<string, Identity> Identities => _fixed;
+
+    public void SetIdentity(string name, Identity? id)
+    {
+        if (id == null || id.IsEmpty) _fixed.Remove(name);
+        else _fixed[name] = id;
+    }
+
+    public string GroupOf(string name) => _fixed.TryGetValue(name, out var f) ? f.Group : "";
+
+    /// <summary>The class without the level; empty when not known.</summary>
+    public string ClassNameOf(string name) =>
+        _fixed.TryGetValue(name, out var f) && f.Class.Length > 0 ? f.Class : _classes.TryGetValue(name, out var c) ? c.Class : "";
 
     public IReadOnlyCollection<string> Players => _players;
     public IReadOnlyCollection<string> Allies => _allies;
@@ -33,6 +64,7 @@ public sealed class EntityRegistry
     public void NoteCast(string name, string spell)
     {
         if (Spells == null || (_classes.TryGetValue(name, out var known) && known.Sure)) return;
+        if (_fixed.TryGetValue(name, out var f) && f.Class.Length > 0) return;
         ushort mask = Spells.MaskOf(spell);
         if (mask == 0) return;
         if (!_casts.TryGetValue(name, out var c)) _casts[name] = c = (new HashSet<string>(StringComparer.Ordinal), new int[SpellClasses.Names.Length]);
@@ -49,8 +81,11 @@ public sealed class EntityRegistry
     }
 
     /// <summary>"Rogue" or "46 Rogue" when the level is known; empty when the class is not known.</summary>
-    public string ClassOf(string name) =>
-        _classes.TryGetValue(name, out var c) ? c.Level > 0 ? $"{c.Level} {c.Class}" : c.Class : "";
+    public string ClassOf(string name)
+    {
+        string cls = ClassNameOf(name);
+        return cls.Length > 0 && _classes.TryGetValue(name, out var c) && c.Level > 0 && c.Class == cls ? $"{c.Level} {cls}" : cls;
+    }
     public IReadOnlyDictionary<string, string> Pets => _petOwner;
 
     public void AddPlayer(string name) => _players.Add(name);
@@ -68,13 +103,28 @@ public sealed class EntityRegistry
     /// <summary>The owner of a pet, ward or warder, or null.</summary>
     public string? OwnerOf(string name)
     {
+        if (_fixed.TryGetValue(name, out var f))
+        {
+            if (f.Type == IdentityType.Pet && f.Owner.Length > 0 && f.Owner != name) return f.Owner;
+            if (f.Type is IdentityType.Player or IdentityType.Mob) return null;
+        }
         if (_petOwner.TryGetValue(name, out var o)) return o;
         int i = name.IndexOf("`s ", StringComparison.Ordinal);
         return i > 0 ? name[..i] : null;
     }
 
-    public bool IsFriendly(string name) =>
-        _players.Contains(name) || _allies.Contains(name) || (OwnerOf(name) is { } o && IsFriendly(o));
+    public bool IsFriendly(string name) => IsFriendly(name, 0);
+
+    bool IsFriendly(string name, int depth)
+    {
+        if (_fixed.TryGetValue(name, out var f))
+        {
+            if (f.Type == IdentityType.Mob) return false;
+            if (f.Type == IdentityType.Player) return true;
+        }
+        return _players.Contains(name) || _allies.Contains(name)
+            || (depth < 3 && OwnerOf(name) is { } o && IsFriendly(o, depth + 1));
+    }
 
     /// <summary>A single capitalised word with no article is what player and pet names look like.</summary>
     public static bool LooksLikePlayer(string name) =>

@@ -43,9 +43,22 @@ public sealed class ActorRow
     public double CritPct => Stat.CritPct;
     public long Max => Stat.Max;
     public long Overheal => Stat.Overheal;
+    public int ActiveSeconds => Stat.ActiveSeconds;
     public string AvoidedText => string.Join("  ", Stat.Avoided.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}"));
     public required Brush Bar { get; init; }
     public double BarWidth { get; init; }
+}
+
+/// <summary>One row of the Names tab: what the parser made of a name, and the user's corrections.</summary>
+public sealed class IdentityRow
+{
+    public required string Name { get; init; }
+    public string Seen { get; init; } = "";
+    public string ClassSeen { get; init; } = "";
+    public string Type { get; set; } = "Auto";
+    public string Class { get; set; } = "";
+    public string Owner { get; set; } = "";
+    public string Group { get; set; } = "";
 }
 
 sealed class Settings
@@ -54,6 +67,9 @@ sealed class Settings
     public int Since { get; set; } = 1;
     public bool CombinePets { get; set; } = true;
     public bool HideNames { get; set; }
+    public bool ByGroup { get; set; }
+    /// <summary>The user's corrections from the Names tab, by character or mob name.</summary>
+    public Dictionary<string, Identity> Identities { get; set; } = new();
 
     static string PathName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EQParser", "settings.json");
 
@@ -108,6 +124,7 @@ public partial class MainWindow : Window
     DateTime _since;
     List<MobStat>? _mobs;
     List<ZoneProgress>? _zones;
+    List<TrendPoint>? _trend;
     string _notice = "";
     DateTime _noticeUntil;
 
@@ -123,6 +140,10 @@ public partial class MainWindow : Window
         SinceBox.SelectedIndex = Math.Clamp(_settings.Since, 0, SinceBox.Items.Count - 1);
         CombinePets.IsChecked = _settings.CombinePets;
         HideNames.IsChecked = _settings.HideNames;
+        ByGroup.IsChecked = _settings.ByGroup;
+        NamesTypeColumn.ItemsSource = Enum.GetNames<IdentityType>();
+        NamesClassColumn.ItemsSource = new[] { "" }.Concat(SpellClasses.Names.Order()).ToArray();
+        foreach (var grid in Grids(this)) GridExport.Attach(grid, Notify);
         _timer.Tick += (_, _) => Refresh(force: false);
         _timer.Start();
         Closed += (_, _) => { _session?.Dispose(); _meter?.Close(); };
@@ -162,6 +183,22 @@ public partial class MainWindow : Window
         Close();
     }
 
+    static IEnumerable<DataGrid> Grids(DependencyObject root)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is DataGrid g) yield return g;
+            else foreach (var inner in Grids(child)) yield return inner;
+        }
+    }
+
+    void Notify(string text)
+    {
+        _notice = text;
+        _noticeUntil = DateTime.Now.AddSeconds(5);
+        StatusText.Text = text;
+    }
+
     static void AbilityColumns(DataGrid g, string rate)
     {
         var num = (Style)Application.Current.Resources["Num"];
@@ -174,17 +211,18 @@ public partial class MainWindow : Window
                 ElementStyle = fmt == null ? null : num,
             });
         }
-        g.Columns.Add(new DataGridTextColumn { Header = "Ability", Binding = new System.Windows.Data.Binding("Name"), Width = 320 });
-        Col("Total", "Total", "N0", 90);
+        g.Columns.Add(new DataGridTextColumn { Header = "Ability", Binding = new System.Windows.Data.Binding("Name"), Width = 230 });
+        Col("Total", "Total", "N0", 80);
         Col(rate, "PerSecond", "N0", 70);
         Col("%", "Pct", "F1", 55);
         Col("Hits", "Hits", "N0", 60);
         Col("Misses", "Misses", "N0", 65);
         Col("Hit %", "HitPct", "F0", 60);
-        Col("Avg", "Avg", "N0", 70);
-        Col("Min", "MinOrZero", "N0", 70);
-        Col("Max", "Max", "N0", 70);
+        Col("Avg", "Avg", "N0", 62);
+        Col("Min", "MinOrZero", "N0", 62);
+        Col("Max", "Max", "N0", 62);
         Col("Crit %", "CritPct", "F0", 60);
+        g.Columns.Add(new DataGridTextColumn { Header = "Specials", Binding = new System.Windows.Data.Binding("SpecialsText"), Width = 300 });
     }
 
     // ---- session ----
@@ -217,6 +255,7 @@ public partial class MainWindow : Window
         _report = null;
         _mobs = null;
         _zones = null;
+        _trend = null;
         ShowReport();
         var since = SinceTime();
         _since = since ?? DateTime.MinValue;
@@ -227,6 +266,7 @@ public partial class MainWindow : Window
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         _session = new LogSession(folder, since) { StorePath = store };
+        foreach (var (name, id) in _settings.Identities) _session.Tracker.Registry.SetIdentity(name, id);
         _session.Changed += () => _dirty = true;
         _session.Start();
         StartButton.Content = "Restart";
@@ -246,6 +286,7 @@ public partial class MainWindow : Window
     {
         _settings.CombinePets = CombinePets.IsChecked == true;
         _settings.HideNames = HideNames.IsChecked == true;
+        _settings.ByGroup = ByGroup.IsChecked == true;
         _settings.Save();
         Refresh(force: true);
     }
@@ -303,14 +344,17 @@ public partial class MainWindow : Window
 
             if (follow && _encounters.Count > 0) selected = [_encounters[^1].Encounter];
             var mask = HideNames.IsChecked == true ? new NameMask(s.Tracker.Registry) : null;
+            bool pets = CombinePets.IsChecked == true, groups = ByGroup.IsChecked == true;
             if (selected.Count > 0)
-                _report = Stats.Build(selected, s.Tracker.Registry, CombinePets.IsChecked == true, mask);
-            if (Tabs.SelectedIndex == MobTab) _mobs = MobHistory.Build(list, _since);
-            if (Tabs.SelectedIndex == ZoneTab) _zones = Progress.Build(s.Tracker.Gains, _since, mask);
+                _report = Stats.Build(selected, s.Tracker.Registry, pets, mask, groups);
+            if (Tabs.SelectedItem == MobTab) _mobs = MobHistory.Build(list, _since);
+            if (Tabs.SelectedItem == ZoneTab) _zones = Progress.Build(s.Tracker.Gains, _since, mask);
+            if (Tabs.SelectedItem == TrendTab)
+                _trend = Trends.Build(_encounters.Select(x => x.Encounter), s.Tracker.Registry, pets, mask, groups);
             if (_meter != null && _encounters.Count > 0)
             {
                 var last = _encounters[^1].Encounter;
-                liveReport = selected.Count == 1 && selected[0] == last ? _report : Stats.Build([last], s.Tracker.Registry, true, mask);
+                liveReport = selected.Count == 1 && selected[0] == last ? _report : Stats.Build([last], s.Tracker.Registry, true, mask, groups);
             }
         }
 
@@ -383,6 +427,7 @@ public partial class MainWindow : Window
             DamageAbilityGrid.ItemsSource = TakenAbilityGrid.ItemsSource = HealAbilityGrid.ItemsSource = null;
             CasterGrid.ItemsSource = SpellGrid.ItemsSource = DeathGrid.ItemsSource = DeathLineGrid.ItemsSource = null;
             Chart.SetData([], 1, [], Smoothing, null, []);
+            BuffView.SetData([], 1, ColorOf);
             return;
         }
         HeaderText.Text = r.Title;
@@ -398,21 +443,21 @@ public partial class MainWindow : Window
         Fill(HealGrid, HealAbilityGrid, r.Healing);
         FillKeyed(CasterGrid, r.Casters, c => c.Name);
         FillKeyed(DeathGrid, r.DeathInfos, d => $"{d.Name} {d.Time.Ticks}");
-        if (Tabs.SelectedIndex == 1) UpdateChart();
+        if (Tabs.SelectedItem == ChartTab) UpdateChart();
+        BuffView.SetData(r.Buffs, r.Seconds, ColorOf);
     }
-
-    const int MobTab = 6, ZoneTab = 7;
 
     /// <summary>The two tabs that cover the whole loaded time instead of the selected fights.</summary>
     void ShowSession()
     {
-        if (Tabs.SelectedIndex == MobTab && _mobs != null)
+        if (Tabs.SelectedItem == TrendTab && _trend != null) TrendView.SetData(_trend, ColorOf, TrendSmoothing);
+        if (Tabs.SelectedItem == MobTab && _mobs != null)
         {
             string? keep = MobGrid.SelectedItem is MobStat m ? m.Name + m.Zone : null;
             SetItems(MobGrid, _mobs);
             MobGrid.SelectedItem = _mobs.FirstOrDefault(x => x.Name + x.Zone == keep);
         }
-        if (Tabs.SelectedIndex == ZoneTab && _zones != null) FillKeyed(ZoneGrid, _zones, z => z.Zone);
+        if (Tabs.SelectedItem == ZoneTab && _zones != null) FillKeyed(ZoneGrid, _zones, z => z.Zone);
     }
 
     /// <summary>Fills a grid and keeps the same row selected (the first one if it is gone), which fills its detail grid.</summary>
@@ -479,8 +524,69 @@ public partial class MainWindow : Window
     void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.Source != Tabs) return;
-        if (Tabs.SelectedIndex == 1) UpdateChart();
-        if (Tabs.SelectedIndex is MobTab or ZoneTab) Refresh(force: true);
+        if (Tabs.SelectedItem == ChartTab) UpdateChart();
+        if (Tabs.SelectedItem == MobTab || Tabs.SelectedItem == ZoneTab || Tabs.SelectedItem == TrendTab) Refresh(force: true);
+        if (Tabs.SelectedItem == NamesTab) FillNames();
+    }
+
+    int TrendSmoothing => TrendSmoothBox.SelectedItem is ComboBoxItem { Tag: string t } ? int.Parse(t) : 5;
+
+    void TrendSmooth_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && _trend != null) TrendView.SetData(_trend, ColorOf, TrendSmoothing);
+    }
+
+    // ---- names ----
+
+    /// <summary>Lists everyone on our side, every name with a correction, and mobs whose name looks like a player's.</summary>
+    void FillNames()
+    {
+        var s = _session;
+        if (s == null) return;
+        var rows = new List<IdentityRow>();
+        lock (s.Tracker.SyncRoot)
+        {
+            var reg = s.Tracker.Registry;
+            var names = new SortedSet<string>(reg.Players.Concat(reg.Allies).Concat(reg.Pets.Keys).Concat(reg.Identities.Keys), StringComparer.Ordinal);
+            foreach (var enc in s.Tracker.Encounters)
+                foreach (var f in enc.Fights)
+                    if (EntityRegistry.LooksLikePlayer(f.Npc)) names.Add(f.Npc);
+            foreach (var name in names)
+            {
+                reg.Identities.TryGetValue(name, out var id);
+                rows.Add(new IdentityRow
+                {
+                    Name = name,
+                    Seen = reg.Players.Contains(name) ? "Your character" : reg.Pets.TryGetValue(name, out var owner) ? "Pet of " + owner
+                         : reg.Allies.Contains(name) ? "Player" : "Mob",
+                    ClassSeen = reg.Classes.TryGetValue(name, out var c) ? c.Level > 0 ? $"{c.Level} {c.Class}" : c.Class : "",
+                    Type = (id?.Type ?? IdentityType.Auto).ToString(), Class = id?.Class ?? "", Owner = id?.Owner ?? "", Group = id?.Group ?? "",
+                });
+            }
+        }
+        NamesGrid.ItemsSource = rows;
+    }
+
+    void Names_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
+    {
+        // The row gets the new value after this event: apply once it has.
+        if (e.EditAction == DataGridEditAction.Commit && e.Row.Item is IdentityRow row)
+            Dispatcher.BeginInvoke(() => ApplyIdentity(row), DispatcherPriority.Background);
+    }
+
+    void ApplyIdentity(IdentityRow row)
+    {
+        var id = new Identity
+        {
+            Type = Enum.TryParse<IdentityType>(row.Type, out var t) ? t : IdentityType.Auto,
+            Class = row.Class ?? "", Owner = (row.Owner ?? "").Trim(), Group = (row.Group ?? "").Trim(),
+        };
+        if (id.IsEmpty) _settings.Identities.Remove(row.Name);
+        else _settings.Identities[row.Name] = id;
+        _settings.Save();
+        if (_session is { } s)
+            lock (s.Tracker.SyncRoot) s.Tracker.Registry.SetIdentity(row.Name, id);
+        Refresh(force: true);
     }
 
     void Smooth_SelectionChanged(object sender, SelectionChangedEventArgs e)

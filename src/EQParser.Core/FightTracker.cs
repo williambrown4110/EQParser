@@ -155,8 +155,10 @@ public sealed class FightTracker
         {
             // Neither side known: a swarm pet or unknown helper on one of our mobs counts; otherwise ignore.
             mayStart = false;
-            if (Active(e.Target, e.Time) != null && EntityRegistry.LooksLikePlayer(e.Source)) npc = e.Target;
-            else if (Active(e.Source, e.Time) != null && EntityRegistry.LooksLikePlayer(e.Target)) npc = e.Source;
+            // Whoever it is fights on our side from here on (a raid member with no log of their own), unless the
+            // user has said the name is a mob.
+            if (Active(e.Target, e.Time) != null && EntityRegistry.LooksLikePlayer(e.Source)) { npc = e.Target; Registry.AddAlly(e.Source); }
+            else if (Active(e.Source, e.Time) != null && EntityRegistry.LooksLikePlayer(e.Target)) { npc = e.Source; Registry.AddAlly(e.Target); }
         }
         if (npc == null) return;
 
