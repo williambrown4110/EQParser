@@ -1,0 +1,29 @@
+# Pushing a tag like v1.0.0 builds EQParser.exe from that commit and attaches it to a new release.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check the parser
+        run: dotnet run --project src/EQParser.Cli -c Release -- selftest
+      - name: Build EQParser.exe
+        shell: pwsh
+        run: ./publish.ps1
+      - name: Create the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create $env:GITHUB_REF_NAME dist/EQParser.exe
+          --title "EQ Parser $env:GITHUB_REF_NAME"
+          --notes "Download EQParser.exe and run it: nothing to install, 64-bit Windows. Built by GitHub from this tag's source."
+          --generate-notes

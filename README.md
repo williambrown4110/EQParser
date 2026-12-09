@@ -6,6 +6,9 @@ character's spells.
 
 ## Run
 
+Download `EQParser.exe` from the [latest release](../../releases/latest) and run it; there is nothing to install.
+To run from source instead:
+
 ```powershell
 dotnet run --project src/EQParser.App -c Release
 ```
