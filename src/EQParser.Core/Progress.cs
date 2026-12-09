@@ -67,7 +67,7 @@ public static class Progress
     public const double BreakSeconds = 600;
 
     /// <summary>Experience, coin and loot per zone, for everything at or after <paramref name="since"/>.</summary>
-    public static List<ZoneProgress> Build(IReadOnlyList<Gain> gains, DateTime since)
+    public static List<ZoneProgress> Build(IReadOnlyList<Gain> gains, DateTime since, NameMask? mask = null)
     {
         var zones = new Dictionary<string, ZoneProgress>(StringComparer.Ordinal);
         var chars = new Dictionary<(string, string), CharProgress>();
@@ -82,7 +82,7 @@ public static class Progress
             z.Last = g.Time;
             if (!chars.TryGetValue((zone, g.Owner), out var c))
             {
-                chars[(zone, g.Owner)] = c = new CharProgress { Name = g.Owner, Zone = zone };
+                chars[(zone, g.Owner)] = c = new CharProgress { Name = mask?.Of(g.Owner) ?? g.Owner, Zone = zone };
                 z.Characters.Add(c);
             }
             switch (g.Kind)

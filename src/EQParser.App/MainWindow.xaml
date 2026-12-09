@@ -15,6 +15,7 @@
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="10,8">
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <CheckBox x:Name="HideNames" Content="Hide names" Margin="10,0" Click="Option_Click" ToolTip="Show each character as its class instead of its name, for screenshots and pasted parses" />
                 <CheckBox x:Name="CombinePets" Content="Pets with owners" IsChecked="True" Margin="10,0" Click="Option_Click" />
                 <CheckBox x:Name="FollowLive" Content="Follow live" IsChecked="True" Margin="10,0" Click="Option_Click" />
                 <Button Content="Copy parse" Click="Copy_Click" Margin="6,0,0,0" ToolTip="Copy a one-line summary of the selected fight, ready to paste into chat" />

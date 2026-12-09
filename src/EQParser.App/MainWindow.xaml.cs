@@ -53,6 +53,7 @@ sealed class Settings
     public string Folder { get; set; } = "";
     public int Since { get; set; } = 1;
     public bool CombinePets { get; set; } = true;
+    public bool HideNames { get; set; }
 
     static string PathName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EQParser", "settings.json");
 
@@ -121,6 +122,7 @@ public partial class MainWindow : Window
             : DefaultFolders.FirstOrDefault(Directory.Exists) ?? "";
         SinceBox.SelectedIndex = Math.Clamp(_settings.Since, 0, SinceBox.Items.Count - 1);
         CombinePets.IsChecked = _settings.CombinePets;
+        HideNames.IsChecked = _settings.HideNames;
         _timer.Tick += (_, _) => Refresh(force: false);
         _timer.Start();
         Closed += (_, _) => { _session?.Dispose(); _meter?.Close(); };
@@ -243,6 +245,7 @@ public partial class MainWindow : Window
     void Option_Click(object sender, RoutedEventArgs e)
     {
         _settings.CombinePets = CombinePets.IsChecked == true;
+        _settings.HideNames = HideNames.IsChecked == true;
         _settings.Save();
         Refresh(force: true);
     }
@@ -299,14 +302,15 @@ public partial class MainWindow : Window
             });
 
             if (follow && _encounters.Count > 0) selected = [_encounters[^1].Encounter];
+            var mask = HideNames.IsChecked == true ? new NameMask(s.Tracker.Registry) : null;
             if (selected.Count > 0)
-                _report = Stats.Build(selected, s.Tracker.Registry, CombinePets.IsChecked == true);
+                _report = Stats.Build(selected, s.Tracker.Registry, CombinePets.IsChecked == true, mask);
             if (Tabs.SelectedIndex == MobTab) _mobs = MobHistory.Build(list, _since);
-            if (Tabs.SelectedIndex == ZoneTab) _zones = Progress.Build(s.Tracker.Gains, _since);
+            if (Tabs.SelectedIndex == ZoneTab) _zones = Progress.Build(s.Tracker.Gains, _since, mask);
             if (_meter != null && _encounters.Count > 0)
             {
                 var last = _encounters[^1].Encounter;
-                liveReport = selected.Count == 1 && selected[0] == last ? _report : Stats.Build([last], s.Tracker.Registry, true);
+                liveReport = selected.Count == 1 && selected[0] == last ? _report : Stats.Build([last], s.Tracker.Registry, true, mask);
             }
         }
 

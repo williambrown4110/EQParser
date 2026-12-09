@@ -168,8 +168,9 @@ public static class Stats
     /// Builds all the numbers for one encounter, or several combined (their fight times are laid end to end).
     /// Call with the tracker locked.
     /// </summary>
-    public static EncounterReport Build(IReadOnlyList<Encounter> encounters, EntityRegistry reg, bool combinePets)
+    public static EncounterReport Build(IReadOnlyList<Encounter> encounters, EntityRegistry reg, bool combinePets, NameMask? mask = null)
     {
+        string N(string name) => mask?.Of(name) ?? name;
         var lengths = encounters.Select(e => Math.Max(1, (int)e.Duration.TotalSeconds)).ToArray();
         int secs = Math.Max(1, lengths.Sum());
         var r = new EncounterReport { Encounters = encounters, Seconds = secs, TakenTimeline = new long[secs] };
@@ -178,7 +179,7 @@ public static class Stats
         {
             if (!casters.TryGetValue(name, out var c))
             {
-                casters[name] = c = new CasterStat { Name = name, Friendly = reg.IsFriendly(name), Class = reg.ClassOf(name) };
+                casters[name] = c = new CasterStat { Name = N(name), Friendly = reg.IsFriendly(name), Class = reg.ClassOf(name) };
                 r.Casters.Add(c);
             }
             return c;
@@ -189,7 +190,7 @@ public static class Stats
 
         ActorStat Get(Dictionary<string, ActorStat> d, List<ActorStat> list, string name)
         {
-            if (!d.TryGetValue(name, out var a)) { d[name] = a = new ActorStat { Name = name }; list.Add(a); }
+            if (!d.TryGetValue(name, out var a)) { d[name] = a = new ActorStat { Name = N(name), Class = reg.ClassOf(name) }; list.Add(a); }
             return a;
         }
 
@@ -209,19 +210,19 @@ public static class Stats
                     a.Total += e.Amount; a.Hits++; a.Overheal += over;
                     if (e.IsCrit) a.Crits++;
                     if (e.Amount > a.Max) a.Max = e.Amount;
-                    a.Ability($"{e.Ability} → {e.Target}").AddHit(e.Amount, e.IsCrit);
+                    a.Ability($"{e.Ability} → {N(e.Target)}").AddHit(e.Amount, e.IsCrit);
                     r.TotalHealing += e.Amount;
                     break;
                 }
                 case EventKind.Death:
-                    r.Deaths.Add(new DeathMark { Name = e.Target, KilledBy = e.Source, Second = sec, Friendly = reg.IsFriendly(e.Target) });
-                    if (reg.IsFriendly(e.Target)) r.DeathInfos.Add(Death(encounters[n], i, reg));
+                    r.Deaths.Add(new DeathMark { Name = N(e.Target), KilledBy = N(e.Source), Second = sec, Friendly = reg.IsFriendly(e.Target) });
+                    if (reg.IsFriendly(e.Target)) r.DeathInfos.Add(Death(encounters[n], i, reg, N));
                     break;
                 case EventKind.Cast:
                 {
                     var c = Caster(e.Source);
                     c.Casts++; c.Spell(e.Ability).Casts++;
-                    if (c.Friendly) r.CastMarks.Add(new CastMark { Caster = e.Source, Spell = e.Ability, Second = sec });
+                    if (c.Friendly) r.CastMarks.Add(new CastMark { Caster = N(e.Source), Spell = e.Ability, Second = sec });
                     break;
                 }
                 case EventKind.Interrupt: { var c = Caster(e.Source); c.Interrupted++; c.Spell(e.Ability).Interrupted++; break; }
@@ -237,7 +238,7 @@ public static class Stats
                         var who = reg.CreditTo(e.Source, combinePets);
                         var a = Get(dealt, r.Damage, who);
                         string label = AbilityLabel(e);
-                        if (who != e.Source) label = $"{e.Source}: {label}";
+                        if (who != e.Source) label = $"{N(e.Source)}: {label}";
                         var ab = a.Ability(label);
                         if (e.Kind == EventKind.Miss) { a.Misses++; ab.Misses++; break; }
                         a.Total += e.Amount; a.Hits++;
@@ -245,13 +246,14 @@ public static class Stats
                         if (e.Amount > a.Max) a.Max = e.Amount;
                         ab.AddHit(e.Amount, e.IsCrit);
                         r.TotalDamage += e.Amount;
-                        if (!r.Timeline.TryGetValue(who, out var tl)) r.Timeline[who] = tl = new long[secs];
+                        string shown = N(who);
+                        if (!r.Timeline.TryGetValue(shown, out var tl)) r.Timeline[shown] = tl = new long[secs];
                         tl[sec] += e.Amount;
                     }
                     else
                     {
                         var a = Get(taken, r.Taken, reg.CreditTo(e.Target, false));
-                        var ab = a.Ability($"{e.Source}: {AbilityLabel(e)}");
+                        var ab = a.Ability($"{N(e.Source)}: {AbilityLabel(e)}");
                         if (e.Kind == EventKind.Miss)
                         {
                             a.Misses++; ab.Misses++;
@@ -270,9 +272,9 @@ public static class Stats
             }
         }
 
-        Finish(r.Damage, r.TotalDamage, secs, reg);
-        Finish(r.Taken, r.TotalTaken, secs, reg);
-        Finish(r.Healing, r.TotalHealing, secs, reg);
+        Finish(r.Damage, r.TotalDamage, secs);
+        Finish(r.Taken, r.TotalTaken, secs);
+        Finish(r.Healing, r.TotalHealing, secs);
         r.Casters.Sort((a, b) => a.Friendly != b.Friendly ? b.Friendly.CompareTo(a.Friendly) : b.Casts.CompareTo(a.Casts));
         foreach (var c in r.Casters) c.Spells.Sort((a, b) => b.Casts.CompareTo(a.Casts));
         return r;
@@ -282,13 +284,13 @@ public static class Stats
     const int DeathWindow = 12;
 
     /// <summary>The hits and heals a character took in the seconds before the death event at <paramref name="at"/>.</summary>
-    static DeathInfo Death(Encounter enc, int at, EntityRegistry reg)
+    static DeathInfo Death(Encounter enc, int at, EntityRegistry reg, Func<string, string> N)
     {
         var d = enc.Events[at];
         var info = new DeathInfo
         {
-            Time = d.Time, Name = d.Target, KilledBy = d.Source, Fight = enc.Title,
-            Class = reg.ClassOf(d.Target) is { Length: > 0 } c ? c : reg.OwnerOf(d.Target) is { } o ? o + "'s pet" : "",
+            Time = d.Time, Name = N(d.Target), KilledBy = N(d.Source), Fight = enc.Title,
+            Class = reg.ClassOf(d.Target) is { Length: > 0 } c ? c : reg.OwnerOf(d.Target) is { } o ? N(o) + "'s pet" : "",
         };
         // Events are close to time order but not exactly (several logs): look a little past the death too.
         for (int i = Math.Min(enc.Events.Count - 1, at + 20); i >= 0; i--)
@@ -301,24 +303,23 @@ public static class Stats
             {
                 info.Taken += e.Amount;
                 if (e.Amount > info.BiggestHit) info.BiggestHit = e.Amount;
-                info.Lines.Add(new DeathLine { When = $"-{before:0}s", Who = e.Source, What = AbilityLabel(e), Amount = -e.Amount });
+                info.Lines.Add(new DeathLine { When = $"-{before:0}s", Who = N(e.Source), What = AbilityLabel(e), Amount = -e.Amount });
             }
             else if (e.Kind == EventKind.Heal)
             {
                 info.Healed += e.Amount;
-                info.Lines.Add(new DeathLine { When = $"-{before:0}s", Who = e.Source, What = "Heal: " + e.Ability, Amount = e.Amount });
+                info.Lines.Add(new DeathLine { When = $"-{before:0}s", Who = N(e.Source), What = "Heal: " + e.Ability, Amount = e.Amount });
             }
         }
         return info;
     }
 
-    static void Finish(List<ActorStat> list, long total, int secs, EntityRegistry reg)
+    static void Finish(List<ActorStat> list, long total, int secs)
     {
         list.Sort((a, b) => b.Total.CompareTo(a.Total));
         foreach (var a in list)
         {
             a.PerSecond = (double)a.Total / secs;
-            a.Class = reg.ClassOf(a.Name);
             a.Pct = total == 0 ? 0 : 100.0 * a.Total / total;
             a.Abilities.Sort((x, y) => y.Total != x.Total ? y.Total.CompareTo(x.Total) : y.Misses.CompareTo(x.Misses));
             foreach (var ab in a.Abilities)

@@ -165,6 +165,14 @@ static int SelfTest()
     cr.SetClass("Tester", "Druid", 50, sure: true); cr.NoteCast("Tester", "Call of Sky");
     if (cr.ClassOf("Tester") != "50 Druid") { fails++; Console.WriteLine("FAIL: /who must win over the spell guess"); }
 
+    // Hidden names: class instead of name, numbered when two share a class, pets after their owner.
+    var mr = new EntityRegistry();
+    mr.AddPlayer("Aaa"); mr.AddPlayer("Bbb"); mr.AddPlayer("Ccc"); mr.AddPlayer("Ddd"); mr.AddPet("Jobober", "Aaa");
+    mr.SetClass("Aaa", "Shaman", 0, true); mr.SetClass("Bbb", "Rogue", 0, true); mr.SetClass("Ccc", "Rogue", 0, true);
+    var nm = new NameMask(mr);
+    string masked = string.Join("|", new[] { "Aaa", "Bbb", "Ccc", "Ddd", "Jobober", "Aaa`s pet", "a murkglider" }.Select(nm.Of));
+    if (masked != "Shaman|Rogue 1|Rogue 2|Player 1|Shaman's pet|Shaman's pet|a murkglider") { fails++; Console.WriteLine("FAIL: name mask " + masked); }
+
     Console.WriteLine(fails == 0 ? "selftest: all passed" : $"selftest: {fails} failed");
     return fails == 0 ? 0 : 1;
 }

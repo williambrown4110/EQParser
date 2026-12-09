@@ -39,6 +39,8 @@ Turn logging on in game (`/log on` on each character). The app finds the default
   Both can be switched off, and both show in the hover box.
 - **Class column:** worked out from the spells and disciplines each character uses, looked up in the game's
   `spells_us.txt` (beside the `Logs` folder). A `/who` line overrides the guess and adds the level.
+- **Hide names:** shows each character as its class ("Ranger", or "Rogue 1" and "Rogue 2"; "Player 1" when the class
+  is not known) in every tab, the meter and the copied parse, for screenshots. Pets become "Shaman's pet".
 - **Pop-out meter:** a small always-on-top DPS meter for the current fight.
 
 Fights are saved (`%APPDATA%\EQParser\fights-*.bin`, 60 days) together with how far each log was read, so the
