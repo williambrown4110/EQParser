@@ -1,0 +1,2 @@
+# EQParser
+An EverQuest Parser
