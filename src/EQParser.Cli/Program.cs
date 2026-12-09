@@ -82,6 +82,8 @@ static int SelfTest()
     Check(O, "A murkglider deathglider was slain by Roguefoot!", "Death Roguefoot -> A murkglider deathglider 0 []");
     Check(O, "Gekab told you, 'Attacking a murkglider deathglider Master.'", "PetOwner Gekab Edgeknight");
     Check(O, "You have entered Karnor's Castle.", "Zone Karnor's Castle");
+    Check(O, "You have entered a safe area.", "null");
+    Check(O, "You have entered an area where Bind Affinity is allowed.", "null");
     Check(O, "You begin casting Touch of Innoruuk.", "Cast Edgeknight ->  0 [Touch of Innoruuk]");
     Check(O, "Balladeer begins singing Lullaby of Morell.", "Cast Balladeer ->  0 [Lullaby of Morell] (song)");
     Check(O, "Roguefoot activates Duelist Discipline.", "Cast Roguefoot ->  0 [Duelist Discipline] (disc)");

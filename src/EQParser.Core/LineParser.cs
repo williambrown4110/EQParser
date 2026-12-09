@@ -47,6 +47,9 @@ public static class LineParser
     static readonly Regex Died = new(@"^(?<tgt>.+?) died\.$", Opt);
     static readonly Regex PetTold = new(@"^(?<pet>[A-Z][a-z]+) told you, '.*Master\.?'$", Opt);
     static readonly Regex PetLeader = new(@"^(?<pet>[A-Z][a-z]+) says,? '?My leader is (?<owner>[A-Z][a-z]+)\.'?$", Opt);
+    /// <summary>Zone names start with a capital; "a safe area", "an area where ..." and the like are notices, not zones.</summary>
+    public static bool IsZoneName(string name) => name.Length > 0 && (char.IsUpper(name[0]) || char.IsDigit(name[0]));
+
     static readonly Regex Zone = new(@"^You have entered (?<zone>.+?)\.$", Opt);
     static readonly Regex Cast = new(@"^(?<src>.+?) begins? (?<how>casting|singing|to cast|to sing) (?<spell>.+?)\.$", Opt);
     static readonly Regex Activate = new(@"^(?<src>.+?) activates? (?<spell>.+?)\.$", Opt);
@@ -217,7 +220,7 @@ public static class LineParser
             return new ParsedLine { Kind = InfoKind.PetOwner, Name = m.Groups["pet"].Value, Owner = owner };
         if ((m = PetLeader.Match(msg)).Success)
             return new ParsedLine { Kind = InfoKind.PetOwner, Name = m.Groups["pet"].Value, Owner = m.Groups["owner"].Value };
-        if ((m = Zone.Match(msg)).Success && !m.Groups["zone"].Value.StartsWith("an area", StringComparison.Ordinal))
+        if ((m = Zone.Match(msg)).Success && IsZoneName(m.Groups["zone"].Value))
             return new ParsedLine { Kind = InfoKind.Zone, Name = m.Groups["zone"].Value };
         return MightBeInfo(msg) ? ParseInfo(owner, msg) : null;
     }

@@ -24,6 +24,9 @@
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
+        <Style x:Key="NumHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+            <Setter Property="HorizontalContentAlignment" Value="Right" />
+        </Style>
         <Style TargetType="DataGridRow">
             <Setter Property="Foreground" Value="{StaticResource GridFg}" />
             <Style.Triggers>

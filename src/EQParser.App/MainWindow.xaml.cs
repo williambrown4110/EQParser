@@ -143,7 +143,15 @@ public partial class MainWindow : Window
         ByGroup.IsChecked = _settings.ByGroup;
         NamesTypeColumn.ItemsSource = Enum.GetNames<IdentityType>();
         NamesClassColumn.ItemsSource = new[] { "" }.Concat(SpellClasses.Names.Order()).ToArray();
-        foreach (var grid in Grids(this)) GridExport.Attach(grid, Notify);
+        var num = (Style)FindResource("Num");
+        var numHeader = (Style)FindResource("NumHeader");
+        foreach (var grid in Grids(this))
+        {
+            GridExport.Attach(grid, Notify);
+            // Number columns are right-aligned, so their headers are too.
+            foreach (var col in grid.Columns)
+                if (col is DataGridTextColumn { ElementStyle: var st } && ReferenceEquals(st, num)) col.HeaderStyle = numHeader;
+        }
         _timer.Tick += (_, _) => Refresh(force: false);
         _timer.Start();
         Closed += (_, _) => { _session?.Dispose(); _meter?.Close(); };

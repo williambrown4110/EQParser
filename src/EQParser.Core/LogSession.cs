@@ -102,8 +102,8 @@ public sealed class LogTailer
                 int from = at + marker.Length, nl = text.IndexOf('\n', from);
                 if (nl < 0) continue;
                 var zone = text[from..nl].TrimEnd('\r', ' ', '.');
-                if (!zone.StartsWith("an area", StringComparison.Ordinal) && at == 25) return zone;
-                if (!zone.StartsWith("an area", StringComparison.Ordinal) && at > 25 && text[at - 26] == '\n') return zone;
+                if (LineParser.IsZoneName(zone) && at == 25) return zone;
+                if (LineParser.IsZoneName(zone) && at > 25 && text[at - 26] == '\n') return zone;
             }
             end = start == 0 ? 0 : start + 200;   // overlap, so a line cut by the block edge is still found
             if (start == 0) break;
